@@ -17,6 +17,13 @@ An Android dashboard for Bluetooth ELM327 OBD-II adapters, built with Kotlin and
   <img src="screenshots/phone_profile_car_tiles.png" width="260" alt="Android Auto tiles picker with six numbered tiles, including trip fuel average">
 </p>
 
+### Trips
+<p>
+  <img src="screenshots/phone_trip_history.png" width="260" alt="Trips tab with monthly history: distance per day chart, totals for distance, fuel, cost, economy and average driving score">
+  <img src="screenshots/phone_trip_map_score.png" width="260" alt="Trip page with the route on a dark map coloured by speed, and a driving score of 76 with hard braking and acceleration counts">
+  <img src="screenshots/phone_trip_graphs.png" width="260" alt="Trip speed and RPM graphs with a marker at 10:47 and hard braking and acceleration events marked as dots">
+</p>
+
 ### Android Auto
 The tiles shown here were picked under **Profile → Android Auto tiles**, with the trip fuel average in place of intake air.
 
@@ -28,7 +35,7 @@ The tiles shown here were picked under **Profile → Android Auto tiles**, with 
 
 ![Android Auto dashboard, day theme](screenshots/android_auto_day.png)
 
-*Screenshots are from the emulator in Demo mode. The Android Auto images show the dashboard drawn by the car renderer, without Android Auto's own frame and buttons.*
+*Screenshots are from the emulator in Demo mode; the trip screenshots use sample trips. The Android Auto images show the dashboard drawn by the car renderer, without Android Auto's own frame and buttons.*
 
 </details>
 
