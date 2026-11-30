@@ -41,7 +41,7 @@ The tiles shown here were picked under **Profile → Android Auto tiles**, with 
 - Reconnects automatically to the last adapter you used
 - **Trouble codes** tab: shows whether the check-engine light is on, lists stored (mode 03) and pending (mode 07) codes with descriptions, and can clear codes (mode 04) after asking you to confirm
 - **Emissions readiness** on the Trouble codes tab: shows which of the car's emissions self-tests (catalyst, evap, O2 sensors, EGR and so on, or the diesel set) have finished since codes were last cleared, so you can tell whether the car is ready for an inspection. Also shown on the car screen's Codes list
-- **Trips** tab: a trip is recorded automatically each time you connect, with distance, duration, average and max speed, max RPM, and fuel used and economy estimated from the MAF sensor. Each trip keeps a once-a-second CSV log you can export through the share sheet. The current trip is saved every 30 s so a crash doesn't lose it
+- **Trips** tab: a trip is recorded automatically each time you connect, with distance, duration, average and max speed, max RPM, and fuel used and economy estimated from the MAF sensor. Tap a trip for its detail page: extra stats (idle time, average RPM, max coolant, fuel level and battery range), a time-by-speed breakdown, and full-trip graphs of speed, RPM, throttle, load, fuel rate, temperatures, fuel level and battery that you can drag across to read every value at one moment. Each trip keeps a once-a-second CSV log you can export through the share sheet. The current trip is saved every 30 s so a crash doesn't lose it
 - Demo mode with a simulated drive (plus sample trouble codes), so you can try it without a car
 - Layouts for portrait and landscape, a dark theme, and the screen stays on while the app is open
 
@@ -97,10 +97,11 @@ app/src/main/java/com/obddash/
   obd/ObdParser.kt       response parsing (PIDs, supported-PID bitmasks, ATRV)
   obd/Pid.kt             PID definitions and decoders (add new PIDs here)
   obd/Dtc.kt             trouble-code parsing (CAN and non-CAN) and descriptions
-  trips/Trips.kt         Trip model, JSON store, recorder and CSV logger
+  trips/Trips.kt         Trip model, JSON store, recorder, CSV logger and log reader
   ui/App.kt              permissions, navigation, top bar, connect screen
   ui/CodesScreen.kt      trouble codes tab
   ui/TripsScreen.kt      trip history tab
+  ui/TripDetail.kt       trip detail page with stats and graphs
   ui/Common.kt           shared cards and unit formatting
   ui/Dashboard.kt        dashboard layout and stat tiles
   ui/Gauge.kt            arc gauge drawn on a Canvas

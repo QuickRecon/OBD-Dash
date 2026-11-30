@@ -224,6 +224,7 @@ fun App(vm: ObdController = (LocalContext.current.applicationContext as ObdApp).
                             Tab.Codes -> CodesScreen(s, onRead = vm::readCodes, onClear = vm::clearCodes)
                             Tab.Trips -> TripsScreen(
                                 s,
+                                logFile = vm::tripLogFile,
                                 onShare = { trip -> shareCsv(context, vm.tripCsv(trip.id)) },
                                 onDelete = vm::deleteTrip,
                             )

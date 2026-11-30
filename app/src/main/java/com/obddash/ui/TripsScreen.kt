@@ -1,5 +1,6 @@
 package com.obddash.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
@@ -17,22 +19,38 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.obddash.UiState
 import com.obddash.trips.Trip
+import java.io.File
 import java.text.DateFormat
 import java.util.Date
 
 @Composable
-fun TripsScreen(s: UiState, onShare: (Trip) -> Unit, onDelete: (Long) -> Unit) {
+fun TripsScreen(s: UiState, logFile: (Long) -> File, onShare: (Trip) -> Unit, onDelete: (Long) -> Unit) {
     var pendingDelete by remember { mutableStateOf<Trip?>(null) }
+    var openId by rememberSaveable { mutableStateOf<Long?>(null) }
+    val open = openId?.let { id -> s.trips.firstOrNull { it.id == id } }
 
-    Column(
+    if (open != null) {
+        TripDetailScreen(
+            trip = open,
+            logFile = logFile(open.id),
+            imperial = s.imperial,
+            recording = open.id == s.recordingTripId,
+            liveDistanceKm = s.tripDistanceKm,
+            onBack = { openId = null },
+            onShare = { onShare(open) },
+            onDelete = { pendingDelete = open },
+        )
+    } else Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -60,6 +78,7 @@ fun TripsScreen(s: UiState, onShare: (Trip) -> Unit, onDelete: (Long) -> Unit) {
                     imperial = s.imperial,
                     recording = trip.id == s.recordingTripId,
                     liveDistanceKm = s.tripDistanceKm,
+                    onOpen = { openId = trip.id },
                     onShare = { onShare(trip) },
                     onDelete = { pendingDelete = trip },
                 )
@@ -73,7 +92,11 @@ fun TripsScreen(s: UiState, onShare: (Trip) -> Unit, onDelete: (Long) -> Unit) {
             title = { Text("Delete this trip?") },
             text = { Text("The trip summary and its data log will be removed.") },
             confirmButton = {
-                TextButton(onClick = { onDelete(trip.id); pendingDelete = null }) {
+                TextButton(onClick = {
+                    onDelete(trip.id)
+                    pendingDelete = null
+                    if (openId == trip.id) openId = null
+                }) {
                     Text("Delete", color = DashColors.Red)
                 }
             },
@@ -88,6 +111,7 @@ private fun TripCard(
     imperial: Boolean,
     recording: Boolean,
     liveDistanceKm: Double,
+    onOpen: () -> Unit,
     onShare: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -95,7 +119,10 @@ private fun TripCard(
     val distance = if (recording) liveDistanceKm else trip.distanceKm
 
     DashCard(accent = if (recording) DashColors.Red else null) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onOpen),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Column(Modifier.weight(1f)) {
                 Text(started, fontWeight = FontWeight.SemiBold)
                 Text(Fmt.duration(trip.durationSeconds), color = DashColors.Muted, style = MaterialTheme.typography.bodySmall)
@@ -122,6 +149,7 @@ private fun TripCard(
                 style = MaterialTheme.typography.labelSmall,
                 modifier = Modifier.weight(1f),
             )
+            TextButton(onClick = onOpen) { Text("Details") }
             TextButton(onClick = onShare) { Text("Export CSV") }
             if (!recording) TextButton(onClick = onDelete) { Text("Delete", color = DashColors.Muted) }
         }

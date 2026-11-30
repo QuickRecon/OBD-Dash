@@ -83,6 +83,45 @@ class TripStore(private val dir: File) {
     }
 }
 
+/**
+ * A trip's 1 Hz data log, parsed column-wise. [elapsed] is seconds since the trip started;
+ * every series has the same length, with NaN where the car didn't report that value.
+ */
+class TripLog(
+    val elapsed: FloatArray,
+    val speed: FloatArray,
+    val rpm: FloatArray,
+    val throttle: FloatArray,
+    val load: FloatArray,
+    val coolant: FloatArray,
+    val intake: FloatArray,
+    val maf: FloatArray,
+    val fuelLevel: FloatArray,
+    val battery: FloatArray,
+) {
+    val size: Int get() = elapsed.size
+
+    companion object {
+        /** Reads a CSV written by [TripRecorder]. Tolerates a partly written last line (trip still recording). */
+        fun read(file: File): TripLog? = runCatching {
+            if (!file.exists()) return null
+            val cols = List(10) { ArrayList<Float>() }
+            file.bufferedReader().useLines { lines ->
+                lines.drop(1).forEach { line ->
+                    val parts = line.split(',')
+                    if (parts.size < 11) return@forEach
+                    val t = parts[1].toFloatOrNull() ?: return@forEach
+                    cols[0].add(t)
+                    for (c in 1 until 10) cols[c].add(parts[c + 1].toFloatOrNull() ?: Float.NaN)
+                }
+            }
+            if (cols[0].size < 2) return null
+            val a = cols.map { it.toFloatArray() }
+            TripLog(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9])
+        }.getOrNull()
+    }
+}
+
 /** Accumulates trip statistics and writes a 1 Hz CSV log while connected. */
 class TripRecorder(private val store: TripStore, private val demo: Boolean, private val fuel: FuelType) {
     val id: Long = System.currentTimeMillis()

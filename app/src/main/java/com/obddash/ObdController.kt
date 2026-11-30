@@ -577,6 +577,9 @@ class ObdController(app: Application) {
         _state.update { it.copy(trips = trips) }
     }
 
+    /** The trip's data log, whether or not it has been written yet. */
+    fun tripLogFile(id: Long): File = tripStore.csvFile(id)
+
     fun tripCsv(id: Long): File? = tripStore.csvFile(id).takeIf { it.exists() && it.length() > 0 }
 
     // ---------------------------------------------------------------- trouble codes
