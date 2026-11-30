@@ -43,6 +43,9 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
 
+    // Trip map (OpenStreetMap tiles, no API key)
+    implementation("org.osmdroid:osmdroid-android:6.1.20")
+
     // Android Auto
     implementation("androidx.car.app:app:1.4.0")
     implementation("androidx.car.app:app-projected:1.4.0")

@@ -1,5 +1,6 @@
 package com.obddash
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -7,6 +8,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
@@ -59,13 +61,7 @@ class ObdService : Service() {
             return START_NOT_STICKY
         }
 
-        try {
-            ServiceCompat.startForeground(
-                this, NOTIFICATION_ID, buildNotification(controller.state.value),
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE else 0,
-            )
-        } catch (e: Exception) {
-            Log.w(TAG, "Couldn't enter foreground", e)
+        if (!enterForeground()) {
             stopSelf()
             return START_NOT_STICKY
         }
@@ -98,6 +94,37 @@ class ObdService : Service() {
             return START_NOT_STICKY
         }
         return START_STICKY
+    }
+
+    /**
+     * Enters the foreground as a connected-device service, plus a location service when location
+     * is allowed so the trip route keeps recording with the screen off. Android refuses the
+     * location type if the permission is missing (or, on 14+, if the app wasn't visible when it
+     * was granted), so fall back to connected-device only.
+     */
+    private fun enterForeground(): Boolean {
+        val notification = buildNotification(controller.state.value)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            return runCatching { ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, 0) }.isSuccess
+        }
+        val device = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+        val hasLocation = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+        if (hasLocation) {
+            try {
+                ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, device or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+                return true
+            } catch (e: Exception) {
+                Log.w(TAG, "Couldn't enter foreground with location; continuing without it", e)
+            }
+        }
+        return try {
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, device)
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "Couldn't enter foreground", e)
+            false
+        }
     }
 
     override fun onDestroy() {

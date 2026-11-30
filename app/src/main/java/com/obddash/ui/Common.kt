@@ -171,6 +171,13 @@ object Fmt {
         return (raw?.let { "%.${pid.decimals}f".format(conv(it)) } ?: "--") to unit
     }
 
+    /** "$12.40", or "Rs 1,240" style for multi-letter symbols. Whole units once it's 1000 or more. */
+    fun money(amount: Double?, symbol: String): String {
+        if (amount == null) return "--"
+        val number = if (amount >= 1000) "%,.0f".format(amount) else "%,.2f".format(amount)
+        return if (symbol.length > 1 && symbol.last().isLetter()) "$symbol $number" else "$symbol$number"
+    }
+
     fun duration(seconds: Long): String {
         val h = seconds / 3600
         val m = (seconds % 3600) / 60

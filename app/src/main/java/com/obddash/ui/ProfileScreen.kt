@@ -140,6 +140,29 @@ fun ProfileScreen(
                 color = DashColors.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 4.dp),
             )
 
+            SectionLabel("Fuel price")
+            // A price keeps the unit it was typed in; a blank one follows the current units.
+            val priceUnit = if (p.fuelPrice.isBlank()) (if (s.imperial) "gal" else "L") else p.fuelPriceUnit
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Field(
+                    if (priceUnit == "gal") "Price per gallon" else "Price per litre",
+                    p.fuelPrice,
+                    { onChange(p.copy(fuelPrice = decimal(it, 9), fuelPriceUnit = priceUnit)) },
+                    Modifier.weight(1f),
+                    keyboardType = KeyboardType.Decimal,
+                    placeholder = "0.00",
+                )
+                Field(
+                    "Currency", p.currency, { onChange(p.copy(currency = it.trim().take(4))) }, Modifier.width(120.dp),
+                    placeholder = p.copy(currency = "").currencySymbol, capitalization = KeyboardCapitalization.Characters,
+                )
+            }
+            Text(
+                "Used to work out what each trip cost. Each trip keeps the price set when it was recorded; " +
+                    "trips from before a price was set use the current one.",
+                color = DashColors.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 4.dp),
+            )
+
             SectionLabel("Engine & tank")
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Field(
@@ -469,8 +492,8 @@ private fun Field(
 }
 
 /** Keeps digits and a single decimal point. */
-private fun decimal(input: String): String {
+private fun decimal(input: String, maxLength: Int = 6): String {
     val cleaned = input.replace(',', '.').filter { it.isDigit() || it == '.' }
     val dot = cleaned.indexOf('.')
-    return (if (dot < 0) cleaned else cleaned.substring(0, dot + 1) + cleaned.substring(dot + 1).replace(".", "")).take(6)
+    return (if (dot < 0) cleaned else cleaned.substring(0, dot + 1) + cleaned.substring(dot + 1).replace(".", "")).take(maxLength)
 }

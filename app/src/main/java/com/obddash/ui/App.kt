@@ -92,6 +92,7 @@ import com.obddash.ConnState
 import com.obddash.ObdApp
 import com.obddash.ObdController
 import com.obddash.PairedDevice
+import com.obddash.ObdService
 import com.obddash.UiState
 import java.io.File
 
@@ -114,11 +115,26 @@ fun App(vm: ObdController = (LocalContext.current.applicationContext as ObdApp).
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) arrayOf(Manifest.permission.BLUETOOTH_CONNECT)
         else emptyArray()
     }
-    // Notifications are optional (they make the "connected / recording" notice visible),
-    // so they're requested alongside Bluetooth but don't gate the app.
+    // Notifications and location are optional (the "connected / recording" notice, and trip
+    // routes for the map), so they're requested alongside Bluetooth but don't gate the app.
     val requested = remember {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) permissions + Manifest.permission.POST_NOTIFICATIONS
-        else permissions
+        val location = arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) permissions + Manifest.permission.POST_NOTIFICATIONS + location
+        else permissions + location
+    }
+    fun locationGranted() =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+    var hadLocation by remember { mutableStateOf(locationGranted()) }
+    // When location is newly allowed mid-trip, start recording the route and let the
+    // foreground service take on the location type so it keeps going with the screen off.
+    fun checkLocation() {
+        val now = locationGranted()
+        if (now && !hadLocation) {
+            vm.onLocationPermissionChanged()
+            val c = vm.state.value.conn
+            if (c == ConnState.Connected || c == ConnState.Connecting) ObdService.start(context)
+        }
+        hadLocation = now
     }
     fun granted() = permissions.all {
         ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
@@ -137,6 +153,7 @@ fun App(vm: ObdController = (LocalContext.current.applicationContext as ObdApp).
     ) {
         hasPermission = granted()
         if (hasPermission) vm.refreshDevices()
+        checkLocation()
     }
     val enableBtLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -147,6 +164,7 @@ fun App(vm: ObdController = (LocalContext.current.applicationContext as ObdApp).
         hasPermission = granted()
         batteryOk = batteryUnrestricted()
         if (hasPermission) vm.refreshDevices()
+        checkLocation()
         onPauseOrDispose { }
     }
     LaunchedEffect(Unit) {

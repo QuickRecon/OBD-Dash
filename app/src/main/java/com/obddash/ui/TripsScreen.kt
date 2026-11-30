@@ -27,6 +27,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.obddash.Profile
 import com.obddash.UiState
 import com.obddash.trips.Trip
 import java.io.File
@@ -43,6 +44,7 @@ fun TripsScreen(s: UiState, logFile: (Long) -> File, onShare: (Trip) -> Unit, on
         TripDetailScreen(
             trip = open,
             logFile = logFile(open.id),
+            profile = s.profile,
             imperial = s.imperial,
             recording = open.id == s.recordingTripId,
             liveDistanceKm = s.tripDistanceKm,
@@ -69,6 +71,7 @@ fun TripsScreen(s: UiState, logFile: (Long) -> File, onShare: (Trip) -> Unit, on
                     Text("Recording a trip · ${Fmt.distance(s.tripDistanceKm, s.imperial)} so far")
                 }
             }
+            if (s.trips.any { !it.demo }) TripHistory(s.trips, s.profile, s.imperial)
             if (s.trips.isEmpty() && s.recordingTripId == null) {
                 DashCard { Text("No trips yet. Connect to your car and drive, and trips will show up here.") }
             }
@@ -76,6 +79,7 @@ fun TripsScreen(s: UiState, logFile: (Long) -> File, onShare: (Trip) -> Unit, on
                 TripCard(
                     trip = trip,
                     imperial = s.imperial,
+                    profile = s.profile,
                     recording = trip.id == s.recordingTripId,
                     liveDistanceKm = s.tripDistanceKm,
                     onOpen = { openId = trip.id },
@@ -109,6 +113,7 @@ fun TripsScreen(s: UiState, logFile: (Long) -> File, onShare: (Trip) -> Unit, on
 private fun TripCard(
     trip: Trip,
     imperial: Boolean,
+    profile: Profile,
     recording: Boolean,
     liveDistanceKm: Double,
     onOpen: () -> Unit,
@@ -127,9 +132,12 @@ private fun TripCard(
                 Text(started, fontWeight = FontWeight.SemiBold)
                 Text(Fmt.duration(trip.durationSeconds), color = DashColors.Muted, style = MaterialTheme.typography.bodySmall)
             }
-            when {
-                recording -> Pill("Recording", DashColors.Red)
-                trip.demo -> Pill("Demo", DashColors.Muted)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                trip.score?.let { Pill("Score ${it.score}", scoreTint(it.score)) }
+                when {
+                    recording -> Pill("Recording", DashColors.Red)
+                    trip.demo -> Pill("Demo", DashColors.Muted)
+                }
             }
         }
         Row {
@@ -138,9 +146,11 @@ private fun TripCard(
             Stat("Max speed", Fmt.speed(trip.maxSpeedKmh.toDouble(), imperial), Modifier.weight(1f))
         }
         Row {
-            Stat("Max RPM", "%.0f".format(trip.maxRpm), Modifier.weight(1f))
             Stat("Fuel used*", Fmt.fuel(trip.fuelLiters, imperial), Modifier.weight(1f))
             Stat("Economy*", Fmt.economy(trip.litersPer100Km, imperial), Modifier.weight(1f))
+            val cost = trip.cost(profile.pricePerLiter)
+            if (cost != null) Stat("Cost*", Fmt.money(cost, profile.currencySymbol), Modifier.weight(1f))
+            else Stat("Max RPM", "%.0f".format(trip.maxRpm), Modifier.weight(1f))
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -154,6 +164,13 @@ private fun TripCard(
             if (!recording) TextButton(onClick = onDelete) { Text("Delete", color = DashColors.Muted) }
         }
     }
+}
+
+private fun scoreTint(score: Int) = when {
+    score >= 85 -> DashColors.Green
+    score >= 70 -> DashColors.Accent
+    score >= 50 -> DashColors.Amber
+    else -> DashColors.Red
 }
 
 @Composable

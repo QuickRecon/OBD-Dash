@@ -28,6 +28,12 @@ data class Profile(
     val engineLitres: String = "",
     val tankLitres: String = "",
     val redline: String = "",
+    /** Fuel price as typed, per [fuelPriceUnit]. */
+    val fuelPrice: String = "",
+    /** "L" or "gal": the unit [fuelPrice] was entered in, so switching units doesn't change its meaning. */
+    val fuelPriceUnit: String = "L",
+    /** Shown before costs, e.g. "$" or "Rs". Blank uses the phone's currency. */
+    val currency: String = "",
 ) {
     /** "Corolla", or "Toyota Corolla" when there's no nickname; empty if nothing is set. */
     val carTitle: String
@@ -50,6 +56,16 @@ data class Profile(
 
     val tankLitresValue: Float? get() = tankLitres.toFloatOrNull()?.takeIf { it > 0 }
 
+    /** Fuel price per litre, or null if none is set. */
+    val pricePerLiter: Double?
+        get() = fuelPrice.toDoubleOrNull()?.takeIf { it > 0 }
+            ?.let { if (fuelPriceUnit == "gal") it / LITERS_PER_GALLON else it }
+
+    val currencySymbol: String
+        get() = currency.trim().ifBlank {
+            runCatching { java.util.Currency.getInstance(java.util.Locale.getDefault()).symbol }.getOrDefault("$")
+        }
+
     /** Redline in rpm; defaults depend on fuel type (diesels rev lower). */
     val redlineRpm: Float
         get() = redline.toFloatOrNull()?.takeIf { it in 2000f..12000f }
@@ -63,6 +79,7 @@ data class Profile(
         .put("driverName", driverName).put("nickname", nickname).put("make", make).put("model", model)
         .put("year", year).put("plate", plate).put("vin", vin).put("fuel", fuel.name)
         .put("engineLitres", engineLitres).put("tankLitres", tankLitres).put("redline", redline)
+        .put("fuelPrice", fuelPrice).put("fuelPriceUnit", fuelPriceUnit).put("currency", currency)
 
     companion object {
         fun fromJson(o: JSONObject) = Profile(
@@ -77,9 +94,15 @@ data class Profile(
             engineLitres = o.optString("engineLitres"),
             tankLitres = o.optString("tankLitres"),
             redline = o.optString("redline"),
+            fuelPrice = o.optString("fuelPrice"),
+            fuelPriceUnit = o.optString("fuelPriceUnit", "L"),
+            currency = o.optString("currency"),
         )
     }
 }
+
+/** US gallon. */
+const val LITERS_PER_GALLON = 3.785411784
 
 class ProfileStore(private val prefs: SharedPreferences) {
     fun load(): Profile = prefs.getString(KEY, null)

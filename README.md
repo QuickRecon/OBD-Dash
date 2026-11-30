@@ -41,7 +41,11 @@ The tiles shown here were picked under **Profile → Android Auto tiles**, with 
 - Reconnects automatically to the last adapter you used
 - **Trouble codes** tab: shows whether the check-engine light is on, lists stored (mode 03) and pending (mode 07) codes with descriptions, and can clear codes (mode 04) after asking you to confirm
 - **Emissions readiness** on the Trouble codes tab: shows which of the car's emissions self-tests (catalyst, evap, O2 sensors, EGR and so on, or the diesel set) have finished since codes were last cleared, so you can tell whether the car is ready for an inspection. Also shown on the car screen's Codes list
-- **Trips** tab: a trip is recorded automatically each time you connect, with distance, duration, average and max speed, max RPM, and fuel used and economy estimated from the MAF sensor. Tap a trip for its detail page: extra stats (idle time, average RPM, max coolant, fuel level and battery range), a time-by-speed breakdown, and full-trip graphs of speed, RPM, throttle, load, fuel rate, temperatures, fuel level and battery that you can drag across to read every value at one moment. Each trip keeps a once-a-second CSV log you can export through the share sheet. The current trip is saved every 30 s so a crash doesn't lose it
+- **Trips** tab: a trip is recorded automatically each time you connect, with distance, duration, average and max speed, max RPM, and fuel used and economy estimated from the MAF sensor. Tap a trip for its detail page: extra stats (idle time, average RPM, max coolant, fuel level), a time-by-speed breakdown, and full-trip graphs of speed, RPM, throttle, load, fuel rate, temperatures, fuel level and battery that you can drag across to read every value at one moment. Each trip keeps a once-a-second CSV log (including GPS position) you can export through the share sheet. The current trip is saved every 30 s so a crash doesn't lose it
+- **Trip map:** with location allowed, each trip's route is recorded from the phone's GPS and drawn on an OpenStreetMap map on the trip's page, coloured by speed, with the graph cursor shown on the map. Optional: without location access, trips record as before
+- **Driving score:** each trip gets a 0–100 score. Hard braking and hard acceleration cost the most and are marked on the speed graph; time above 75% of the redline and idling beyond 20% of the trip cost a little. Trips recorded before this version are scored from their logs
+- **Trip history:** totals for this week, month, year or all time (trips, distance, driving time, fuel, cost, economy, average score, longest trip), with a distance chart, and arrows to step back through earlier weeks, months and years. Demo trips aren't counted
+- **Fuel cost:** set a fuel price (per litre or gallon) and currency under **Profile → Fuel price**, and each trip and the history show what the fuel cost. Each trip keeps the price set when it was recorded
 - Demo mode with a simulated drive (plus sample trouble codes), so you can try it without a car
 - Layouts for portrait and landscape, a dark theme, and the screen stays on while the app is open
 
@@ -63,7 +67,7 @@ Minimum Android version: 8.0 (API 26).
 ## Using it
 1. Plug the adapter into the car's OBD-II port and turn the ignition on.
 2. Pair the adapter in Android **Settings → Bluetooth**. The PIN is usually `1234` or `0000`.
-3. Open OBD Dash, allow the Nearby devices permission, and tap your adapter.
+3. Open OBD Dash, allow the Nearby devices permission, and tap your adapter. Allowing location too (optional) records each trip's route for the trip map.
 
 ## Android Auto
 The car screen shows the RPM and speed gauges plus six sensor tiles with running graphs. Its buttons are Codes (read-only), Connect, Demo, units and theme.
@@ -98,10 +102,14 @@ app/src/main/java/com/obddash/
   obd/Pid.kt             PID definitions and decoders (add new PIDs here)
   obd/Dtc.kt             trouble-code parsing (CAN and non-CAN) and descriptions
   trips/Trips.kt         Trip model, JSON store, recorder, CSV logger and log reader
+  trips/DrivingScore.kt  driving score and hard braking / acceleration detection
+  trips/LocationTracker.kt  GPS for trip routes
   ui/App.kt              permissions, navigation, top bar, connect screen
   ui/CodesScreen.kt      trouble codes tab
   ui/TripsScreen.kt      trip history tab
-  ui/TripDetail.kt       trip detail page with stats and graphs
+  ui/TripDetail.kt       trip detail page with stats, score and graphs
+  ui/TripMap.kt          trip route on an OpenStreetMap map (osmdroid)
+  ui/TripHistory.kt      weekly / monthly / yearly trip totals
   ui/Common.kt           shared cards and unit formatting
   ui/Dashboard.kt        dashboard layout and stat tiles
   ui/Gauge.kt            arc gauge drawn on a Canvas

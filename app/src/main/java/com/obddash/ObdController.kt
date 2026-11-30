@@ -11,7 +11,11 @@ import com.obddash.obd.Elm327
 import com.obddash.obd.ObdParser
 import com.obddash.obd.Pid
 import com.obddash.obd.Readiness
+import com.obddash.trips.DrivingScore
+import com.obddash.trips.Fix
+import com.obddash.trips.LocationTracker
 import com.obddash.trips.Trip
+import com.obddash.trips.TripLog
 import com.obddash.trips.TripRecorder
 import com.obddash.trips.TripStore
 import kotlinx.coroutines.CancellationException
@@ -28,10 +32,13 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.sin
 
 enum class ConnState { Idle, Connecting, Connected, Error }
@@ -143,6 +150,7 @@ class ObdController(app: Application) {
     private val adapter = app.getSystemService(BluetoothManager::class.java)?.adapter
     private val tripStore = TripStore(File(app.filesDir, "trips"))
     private val profileStore = ProfileStore(prefs)
+    private val location = LocationTracker(app)
 
     private val _state = MutableStateFlow(
         UiState(
@@ -166,6 +174,10 @@ class ObdController(app: Application) {
     private var lastAutosave = 0L
     private var autoConnectTried = false
     private var demoCodesCleared = false
+
+    init {
+        backfillScores()
+    }
 
     // ---------------------------------------------------------------- devices
 
@@ -555,13 +567,21 @@ class ObdController(app: Application) {
     // ---------------------------------------------------------------- trips
 
     private fun startTrip(demo: Boolean) {
-        val r = runCatching { TripRecorder(tripStore, demo, _state.value.profile.fuel) }.getOrNull() ?: return
+        val profile = _state.value.profile
+        val r = runCatching {
+            TripRecorder(
+                tripStore, demo, profile.fuel, profile.redlineRpm, profile.pricePerLiter,
+                location = if (demo) ::demoFix else location::current,
+            )
+        }.getOrNull() ?: return
         recorder = r
+        if (!demo) location.start()
         lastAutosave = SystemClock.elapsedRealtime()
         _state.update { it.copy(recordingTripId = r.id, tripDistanceKm = 0.0, tripFuelLiters = null) }
     }
 
     private fun finishTrip() {
+        location.stop()
         val r = recorder ?: return
         recorder = null
         val trip = r.finish()
@@ -575,6 +595,48 @@ class ObdController(app: Application) {
         if (id == _state.value.recordingTripId) return
         val trips = runCatching { tripStore.delete(id) }.getOrDefault(_state.value.trips)
         _state.update { it.copy(trips = trips) }
+    }
+
+    /** Call when location permission may have just been granted, so a running trip starts recording its route. */
+    fun onLocationPermissionChanged() {
+        val s = _state.value
+        if (recorder != null && !s.demo) location.start()
+    }
+
+    /**
+     * Demo trips drive a 9 km loop (through central London) so the trip map has something
+     * to show. Position follows the simulated distance, so it matches the simulated speed.
+     */
+    private fun demoFix(): Fix {
+        val km = recorder?.distanceKm ?: 0.0
+        val loopKm = 9.0
+        val radiusKm = loopKm / (2 * PI)
+        val a = km / radiusKm
+        val wobble = 1 + 0.18 * sin(5 * a) + 0.06 * sin(13 * a)
+        val lat = 51.5074 + radiusKm * sin(a) * wobble / 111.0
+        val lon = -0.1278 + radiusKm * 1.3 * cos(a) * wobble / (111.0 * cos(51.5074 * PI / 180))
+        return Fix(lat, lon)
+    }
+
+    /** Scores trips recorded before driving scores existed, from their logs, off the main thread. */
+    private fun backfillScores() {
+        val todo = _state.value.trips.filter { it.score == null && it.id != _state.value.recordingTripId }
+        if (todo.isEmpty()) return
+        scope.launch {
+            val redline = _state.value.profile.redlineRpm
+            val scored = withContext(Dispatchers.IO) {
+                todo.mapNotNull { t ->
+                    val log = TripLog.read(tripStore.csvFile(t.id)) ?: return@mapNotNull null
+                    DrivingScore.from(log, redline)?.let { t.copy(score = it.first) }
+                }
+            }
+            if (scored.isEmpty()) return@launch
+            // Don't overwrite a trip that changed (e.g. was deleted) while we were reading logs.
+            val current = _state.value.trips.associateBy { it.id }
+            val still = scored.filter { current.containsKey(it.id) && current[it.id]?.score == null }
+            val trips = runCatching { tripStore.upsertAll(still) }.getOrNull() ?: return@launch
+            _state.update { it.copy(trips = trips) }
+        }
     }
 
     /** The trip's data log, whether or not it has been written yet. */
