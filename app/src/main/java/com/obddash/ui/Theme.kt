@@ -5,6 +5,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -17,27 +21,84 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.obddash.R
 
+/** One full set of app colours. The car screen has its own (see CarDashRenderer). */
+class DashPalette(
+    val dark: Boolean,
+    val bg: Color,
+    val surface: Color,
+    val surfaceHigh: Color,
+    val border: Color,
+    val track: Color,
+    val accent: Color,
+    val accent2: Color,
+    val red: Color,
+    val amber: Color,
+    val green: Color,
+    val text: Color,
+    val muted: Color,
+)
+
+val DarkPalette = DashPalette(
+    dark = true,
+    bg = Color(0xFF07090D),
+    surface = Color(0xFF10141B),
+    surfaceHigh = Color(0xFF171C26),
+    border = Color(0x12FFFFFF),
+    track = Color(0xFF1E2530),
+    accent = Color(0xFF22D3EE),
+    accent2 = Color(0xFF8B5CF6),
+    red = Color(0xFFFB4D6D),
+    amber = Color(0xFFFBBF24),
+    green = Color(0xFF34D399),
+    text = Color(0xFFF1F5F9),
+    muted = Color(0xFF8A94A6),
+)
+
+/** Same hues as dark, deepened so text and thin lines stay readable on white. */
+val LightPalette = DashPalette(
+    dark = false,
+    bg = Color(0xFFF2F5F9),
+    surface = Color(0xFFF8FAFC),
+    surfaceHigh = Color(0xFFFFFFFF),
+    border = Color(0x1A0F172A),
+    track = Color(0xFFE2E8F0),
+    accent = Color(0xFF0891B2),
+    accent2 = Color(0xFF7C3AED),
+    red = Color(0xFFE11D48),
+    amber = Color(0xFFD97706),
+    green = Color(0xFF059669),
+    text = Color(0xFF0F172A),
+    muted = Color(0xFF64748B),
+)
+
+/**
+ * App colours for the current theme. Backed by snapshot state, so anything that reads a colour
+ * (composition or drawing) updates by itself when the theme changes.
+ */
 object DashColors {
-    val Bg = Color(0xFF07090D)
-    val Surface = Color(0xFF10141B)
-    val SurfaceHigh = Color(0xFF171C26)
-    val Border = Color(0x12FFFFFF)
-    val Track = Color(0xFF1E2530)
-    val Accent = Color(0xFF22D3EE)
-    val Accent2 = Color(0xFF8B5CF6)
-    val Red = Color(0xFFFB4D6D)
-    val Amber = Color(0xFFFBBF24)
-    val Green = Color(0xFF34D399)
-    val Text = Color(0xFFF1F5F9)
-    val Muted = Color(0xFF8A94A6)
+    var palette by mutableStateOf(DarkPalette)
+
+    val isDark: Boolean get() = palette.dark
+    val Bg: Color get() = palette.bg
+    val Surface: Color get() = palette.surface
+    val SurfaceHigh: Color get() = palette.surfaceHigh
+    val Border: Color get() = palette.border
+    val Track: Color get() = palette.track
+    val Accent: Color get() = palette.accent
+    val Accent2: Color get() = palette.accent2
+    val Red: Color get() = palette.red
+    val Amber: Color get() = palette.amber
+    val Green: Color get() = palette.green
+    val Text: Color get() = palette.text
+    val Muted: Color get() = palette.muted
 }
 
 object DashBrushes {
     /** Signature cyan → violet gradient used for gauge arcs, buttons and highlights. */
-    val Accent = Brush.linearGradient(listOf(DashColors.Accent, DashColors.Accent2))
+    val Accent: Brush get() = Brush.linearGradient(listOf(DashColors.Accent, DashColors.Accent2))
 
     /** Cards: a slightly lifted top edge fading into the base surface. */
-    val Card = Brush.verticalGradient(listOf(DashColors.SurfaceHigh, DashColors.Surface))
+    val Card: Brush get() = Brush.verticalGradient(listOf(DashColors.SurfaceHigh, DashColors.Surface))
 }
 
 @OptIn(ExperimentalTextApi::class)
@@ -81,12 +142,17 @@ private val typography = Typography().let { t ->
     )
 }
 
+/** Wraps the phone UI. [dark] picks the palette; the caller resolves "follow system". */
 @Composable
-fun ObdTheme(content: @Composable () -> Unit) {
+fun ObdTheme(dark: Boolean, content: @Composable () -> Unit) {
+    val palette = if (dark) DarkPalette else LightPalette
+    // Set during composition so the first frame already uses the right colours.
+    if (DashColors.palette !== palette) DashColors.palette = palette
+    val base = if (dark) darkColorScheme() else lightColorScheme()
     MaterialTheme(
-        colorScheme = darkColorScheme(
+        colorScheme = base.copy(
             primary = DashColors.Accent,
-            onPrimary = DashColors.Bg,
+            onPrimary = if (dark) DashColors.Bg else Color.White,
             secondary = DashColors.Accent2,
             background = DashColors.Bg,
             onBackground = DashColors.Text,
@@ -96,6 +162,9 @@ fun ObdTheme(content: @Composable () -> Unit) {
             onSurfaceVariant = DashColors.Muted,
             outline = DashColors.Border,
             error = DashColors.Red,
+            // Dialogs (e.g. "Delete this trip?") use these.
+            surfaceContainerHigh = DashColors.SurfaceHigh,
+            surfaceContainerHighest = DashColors.SurfaceHigh,
         ),
         typography = typography,
     ) {

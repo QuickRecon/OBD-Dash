@@ -87,6 +87,9 @@ data class CodesState(
 /** Android Auto dashboard colours. [AUTO] follows the car's day/night signal (headlights / light sensor). */
 enum class CarTheme(val label: String) { AUTO("Auto"), DAY("Day"), NIGHT("Night") }
 
+/** Phone app colours. [SYSTEM] follows the phone's dark-mode setting. */
+enum class AppTheme(val label: String) { SYSTEM("System"), LIGHT("Light"), DARK("Dark") }
+
 data class UiState(
     val conn: ConnState = ConnState.Idle,
     val message: String? = null,
@@ -103,6 +106,7 @@ data class UiState(
     val readingsPerSec: Float = 0f,
     val imperial: Boolean = false,
     val carTheme: CarTheme = CarTheme.AUTO,
+    val appTheme: AppTheme = AppTheme.DARK,
     /** Tile keys (see [CAR_TILE_KEYS]) shown on the Android Auto screen, in order. */
     val carTiles: List<String> = DEFAULT_CAR_TILES,
     val bluetoothAvailable: Boolean = true,
@@ -155,6 +159,8 @@ class ObdController(app: Application) {
     private val _state = MutableStateFlow(
         UiState(
             imperial = prefs.getBoolean(KEY_IMPERIAL, false),
+            appTheme = prefs.getString(KEY_APP_THEME, null)
+                ?.let { name -> AppTheme.entries.firstOrNull { it.name == name } } ?: AppTheme.DARK,
             carTheme = prefs.getString(KEY_CAR_THEME, null)
                 ?.let { name -> CarTheme.entries.firstOrNull { it.name == name } } ?: CarTheme.AUTO,
             carTiles = prefs.getString(KEY_CAR_TILES, null)
@@ -220,6 +226,11 @@ class ObdController(app: Application) {
     fun setImperial(imperial: Boolean) {
         prefs.edit().putBoolean(KEY_IMPERIAL, imperial).apply()
         _state.update { it.copy(imperial = imperial) }
+    }
+
+    fun setAppTheme(theme: AppTheme) {
+        prefs.edit().putString(KEY_APP_THEME, theme.name).apply()
+        _state.update { it.copy(appTheme = theme) }
     }
 
     fun setCarTheme(theme: CarTheme) {
@@ -738,6 +749,7 @@ class ObdController(app: Application) {
     private companion object {
         const val KEY_IMPERIAL = "imperial"
         const val KEY_CAR_THEME = "car_theme"
+        const val KEY_APP_THEME = "app_theme"
         const val KEY_CAR_TILES = "car_tiles"
         const val KEY_LAST = "last_device"
         const val AUTOSAVE_MS = 30_000L

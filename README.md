@@ -54,7 +54,7 @@ The tiles shown here were picked under **Profile → Android Auto tiles**, with 
 - **Trip history:** totals for this week, month, year or all time (trips, distance, driving time, fuel, cost, economy, average score, longest trip), with a distance chart, and arrows to step back through earlier weeks, months and years. Demo trips aren't counted
 - **Fuel cost:** set a fuel price (per litre or gallon) and currency under **Profile → Fuel price**, and each trip and the history show what the fuel cost. Each trip keeps the price set when it was recorded
 - Demo mode with a simulated drive (plus sample trouble codes), so you can try it without a car
-- Layouts for portrait and landscape, a dark theme, and the screen stays on while the app is open
+- Layouts for portrait and landscape, dark and light themes (or follow the phone's setting, under **Profile → App theme**), and the screen stays on while the app is open
 
 ## Install
 Download `OBD-Dash.apk` from the [latest release](https://github.com/bilalhq/OBD-Dash/releases/latest) and install it with **[KingInstaller](https://github.com/fcaronte/KingInstaller)**. Android 8.0 or later.

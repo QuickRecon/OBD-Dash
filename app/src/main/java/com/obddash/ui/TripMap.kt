@@ -29,7 +29,7 @@ private const val KMH_TO_MPH = 0.621371f
 /** Speed bands shared by the time-by-speed bar and the route colours, in display units. */
 internal fun speedBandLimits(imperial: Boolean) = if (imperial) listOf(30f, 55f) else listOf(50f, 90f)
 
-internal val SPEED_BAND_COLORS = listOf(DashColors.Muted, DashColors.Green, DashColors.Accent, DashColors.Accent2)
+internal val SPEED_BAND_COLORS: List<Color> get() = listOf(DashColors.Muted, DashColors.Green, DashColors.Accent, DashColors.Accent2)
 
 /** 0 stopped, 1 slow, 2 medium, 3 fast. [kmh] is always km/h. */
 internal fun speedBand(kmh: Float, imperial: Boolean): Int {
@@ -53,7 +53,7 @@ fun TripMap(log: TripLog, imperial: Boolean, scrub: Int?, modifier: Modifier = M
     remember { configureOsmdroid(context) }
     val dots = remember { RouteDotsOverlay() }
     // What the map last drew, so recompositions for the scrub marker don't rebuild the route.
-    val drawn = remember { arrayOfNulls<Any>(2) }
+    val drawn = remember { arrayOfNulls<Any>(3) }
 
     AndroidView(
         modifier = modifier,
@@ -62,20 +62,23 @@ fun TripMap(log: TripLog, imperial: Boolean, scrub: Int?, modifier: Modifier = M
                 setTileSource(TileSourceFactory.MAPNIK)
                 setMultiTouchControls(true)
                 zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
-                overlayManager.tilesOverlay.setColorFilter(darkTiles())
-                overlayManager.tilesOverlay.loadingBackgroundColor = DashColors.Surface.toArgb()
-                overlayManager.tilesOverlay.loadingLineColor = DashColors.Track.toArgb()
                 isTilesScaledToDpi = true
                 minZoomLevel = 3.0
                 maxZoomLevel = 19.0
-                setBackgroundColor(DashColors.Surface.toArgb())
                 onResume()
             }
         },
         update = { map ->
-            if (drawn[0] !== log || drawn[1] != imperial) {
+            val dark = DashColors.isDark
+            if (drawn[0] !== log || drawn[1] != imperial || drawn[2] != dark) {
                 drawn[0] = log
                 drawn[1] = imperial
+                drawn[2] = dark
+                // Standard OSM tiles in light mode; darkened to match the app in dark mode.
+                map.overlayManager.tilesOverlay.setColorFilter(if (dark) darkTiles() else null)
+                map.overlayManager.tilesOverlay.loadingBackgroundColor = DashColors.Surface.toArgb()
+                map.overlayManager.tilesOverlay.loadingLineColor = DashColors.Track.toArgb()
+                map.setBackgroundColor(DashColors.Surface.toArgb())
                 drawRoute(map, log, imperial, dots)
             }
             dots.scrub = scrub?.let { i ->

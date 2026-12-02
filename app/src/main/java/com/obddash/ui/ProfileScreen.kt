@@ -48,6 +48,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.obddash.CAR_TILE_KEYS
+import com.obddash.AppTheme
 import com.obddash.CarTheme
 import com.obddash.ConnState
 import com.obddash.DEFAULT_CAR_TILES
@@ -68,6 +69,7 @@ fun ProfileScreen(
     onChange: (Profile) -> Unit,
     onImperial: (Boolean) -> Unit,
     onCarTheme: (CarTheme) -> Unit,
+    onAppTheme: (AppTheme) -> Unit,
     onCarTiles: (List<String>) -> Unit,
     onReadVin: () -> Unit,
     onClose: () -> Unit,
@@ -188,6 +190,18 @@ fun ProfileScreen(
                 Segment("Metric · km/h °C", selected = !s.imperial, modifier = Modifier.weight(1f)) { onImperial(false) }
                 Segment("Imperial · mph °F", selected = s.imperial, modifier = Modifier.weight(1f)) { onImperial(true) }
             }
+
+            SectionLabel("App theme")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AppTheme.entries.forEach { t ->
+                    Segment(t.label, selected = s.appTheme == t, modifier = Modifier.weight(1f)) { onAppTheme(t) }
+                }
+            }
+            Text(
+                "Colours for the phone app. System follows your phone's dark mode setting. " +
+                    "The car screen has its own theme below.",
+                color = DashColors.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 4.dp),
+            )
 
             SectionLabel("Android Auto theme")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
