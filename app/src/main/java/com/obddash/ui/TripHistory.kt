@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -67,32 +69,21 @@ fun TripHistory(trips: List<Trip>, profile: Profile, imperial: Boolean) {
     var offset by rememberSaveable { mutableIntStateOf(0) }
     val real = remember(trips) { trips.filter { !it.demo } }
     val range = remember(period, offset, real) { buildRange(period, offset, real) }
-    val inRange = real.filter { it.id >= range.start && it.id < range.end }
+    // Only recalculated when the trips, period or price change, not on every live-data update.
+    val t = remember(range, real, profile.pricePerLiter) { totals(real, range, profile.pricePerLiter) }
 
-    val distance = inRange.sumOf { it.distanceKm }
-    val withFuel = inRange.filter { it.fuelLiters != null }
-    val fuel = withFuel.sumOf { it.fuelLiters ?: 0.0 }.takeIf { withFuel.isNotEmpty() }
-    val fuelDistance = withFuel.sumOf { it.distanceKm }
-    val litersPer100 = fuel?.takeIf { fuelDistance >= 0.5 }?.let { it / fuelDistance * 100 }
-    val costs = inRange.mapNotNull { it.cost(profile.pricePerLiter) }
-    val scored = inRange.filter { it.score != null }
-    // Weight by distance so a 2-minute hop doesn't count as much as a long drive.
-    val avgScore = scored.takeIf { it.isNotEmpty() }?.let { list ->
-        val w = list.sumOf { it.distanceKm.coerceAtLeast(0.1) }
-        list.sumOf { it.score!!.score * it.distanceKm.coerceAtLeast(0.1) } / w
-    }
-    val moving = inRange.sumOf { it.movingSeconds }
-    val longest = inRange.maxByOrNull { it.distanceKm }
-
-    val perBucket = DoubleArray(range.bucketLabels.size)
-    for (t in inRange) {
-        val i = range.bucketStarts.indexOfLast { it <= t.id }.coerceIn(0, perBucket.size - 1)
-        perBucket[i] += t.distanceKm
-    }
-
-    DashCard {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .glass(tint = DashColors.Accent)
+            .padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("HISTORY", color = DashColors.Muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f))
+            Text(
+                "OVERVIEW", color = DashColors.Accent, style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f),
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Period.entries.forEach { p ->
                     Chip(p.label, selected = p == period) { period = p; offset = 0 }
@@ -114,39 +105,44 @@ fun TripHistory(trips: List<Trip>, profile: Profile, imperial: Boolean) {
             }
         }
 
-        DistanceBars(perBucket, range.bucketLabels, imperial)
+        // Headline: total distance, with trip count and driving time beside it.
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(
+                Fmt.distance(t.distance, imperial),
+                fontSize = 34.sp, fontFamily = DashFonts.Display, fontWeight = FontWeight.Bold,
+            )
+            Spacer(Modifier.width(12.dp))
+            Text(
+                "${t.count} ${if (t.count == 1) "trip" else "trips"} · ${Fmt.duration(t.moving)} driving",
+                color = DashColors.Muted, style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(bottom = 6.dp),
+            )
+        }
+
+        DistanceBars(t.perBucket, range.bucketLabels, imperial)
         Text(
             "Distance per ${range.unitLabel}",
             color = DashColors.Muted, style = MaterialTheme.typography.labelSmall,
             modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
         )
 
-        Row {
-            HistoryStat("Trips", "${inRange.size}", Modifier.weight(1f))
-            HistoryStat("Distance", Fmt.distance(distance, imperial), Modifier.weight(1f))
-            HistoryStat("Driving", Fmt.duration(moving), Modifier.weight(1f))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            HistoryStat("Fuel used*", Fmt.fuel(t.fuel, imperial), Modifier.weight(1f))
+            HistoryStat("Fuel cost*", t.cost?.let { Fmt.money(it, profile.currencySymbol) } ?: "--", Modifier.weight(1f))
+            HistoryStat("Economy*", Fmt.economy(t.litersPer100, imperial), Modifier.weight(1f))
         }
-        Row {
-            HistoryStat("Fuel used*", Fmt.fuel(fuel, imperial), Modifier.weight(1f))
-            HistoryStat(
-                "Fuel cost*",
-                if (costs.isEmpty()) "--" else Fmt.money(costs.sum(), profile.currencySymbol),
-                Modifier.weight(1f),
-            )
-            HistoryStat("Economy*", Fmt.economy(litersPer100, imperial), Modifier.weight(1f))
-        }
-        Row {
-            HistoryStat("Avg score", avgScore?.let { "%.0f".format(it) } ?: "--", Modifier.weight(1f))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            HistoryStat("Avg score", t.avgScore?.let { "%.0f".format(it) } ?: "--", Modifier.weight(1f))
             HistoryStat(
                 "Avg speed",
-                if (moving > 0) Fmt.speed(distance / (moving / 3600.0), imperial) else "--",
+                if (t.moving > 0) Fmt.speed(t.distance / (t.moving / 3600.0), imperial) else "--",
                 Modifier.weight(1f),
             )
-            HistoryStat("Longest", longest?.let { Fmt.distance(it.distanceKm, imperial) } ?: "--", Modifier.weight(1f))
+            HistoryStat("Longest", t.longest?.let { Fmt.distance(it, imperial) } ?: "--", Modifier.weight(1f))
         }
         val notes = buildList {
             add("*estimated from air flow")
-            if (profile.pricePerLiter == null && costs.isEmpty()) add("set a fuel price in Profile to see costs")
+            if (profile.pricePerLiter == null && t.cost == null) add("set a fuel price in Profile to see costs")
             if (trips.any { it.demo }) add("demo trips aren't counted")
         }
         Text(notes.joinToString("; "), color = DashColors.Muted, style = MaterialTheme.typography.labelSmall)
@@ -229,12 +225,61 @@ private fun NavArrow(left: Boolean, enabled: Boolean, onClick: () -> Unit) {
     }
 }
 
+/** A stat in its own inset tile, so the overview reads differently from the trip cards below it. */
 @Composable
 private fun HistoryStat(label: String, value: String, modifier: Modifier = Modifier) {
-    Column(modifier.padding(vertical = 2.dp)) {
-        Text(label.uppercase(), color = DashColors.Muted, style = MaterialTheme.typography.labelSmall)
-        Text(value, fontSize = 17.sp, fontFamily = DashFonts.Display, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    Column(
+        modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(DashColors.Bg.copy(alpha = 0.45f))
+            .border(1.dp, DashColors.Border, RoundedCornerShape(14.dp))
+            .padding(horizontal = 10.dp, vertical = 9.dp),
+    ) {
+        Text(label.uppercase(), color = DashColors.Muted, style = MaterialTheme.typography.labelSmall, fontSize = 10.sp, maxLines = 1)
+        Text(value, fontSize = 16.sp, fontFamily = DashFonts.Display, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
+}
+
+private class Totals(
+    val count: Int,
+    val distance: Double,
+    val moving: Long,
+    val fuel: Double?,
+    val litersPer100: Double?,
+    val cost: Double?,
+    val avgScore: Double?,
+    val longest: Double?,
+    val perBucket: DoubleArray,
+)
+
+private fun totals(real: List<Trip>, range: Range, pricePerLiter: Double?): Totals {
+    val inRange = real.filter { it.id >= range.start && it.id < range.end }
+    val withFuel = inRange.filter { it.fuelLiters != null }
+    val fuel = withFuel.sumOf { it.fuelLiters ?: 0.0 }.takeIf { withFuel.isNotEmpty() }
+    val fuelDistance = withFuel.sumOf { it.distanceKm }
+    val costs = inRange.mapNotNull { it.cost(pricePerLiter) }
+    val scored = inRange.filter { it.score != null }
+    // Weight by distance so a 2-minute hop doesn't count as much as a long drive.
+    val avgScore = scored.takeIf { it.isNotEmpty() }?.let { list ->
+        val w = list.sumOf { it.distanceKm.coerceAtLeast(0.1) }
+        list.sumOf { it.score!!.score * it.distanceKm.coerceAtLeast(0.1) } / w
+    }
+    val perBucket = DoubleArray(range.bucketLabels.size)
+    for (t in inRange) {
+        val i = range.bucketStarts.indexOfLast { it <= t.id }.coerceIn(0, perBucket.size - 1)
+        perBucket[i] += t.distanceKm
+    }
+    return Totals(
+        count = inRange.size,
+        distance = inRange.sumOf { it.distanceKm },
+        moving = inRange.sumOf { it.movingSeconds },
+        fuel = fuel,
+        litersPer100 = fuel?.takeIf { fuelDistance >= 0.5 }?.let { it / fuelDistance * 100 },
+        cost = costs.takeIf { it.isNotEmpty() }?.sum(),
+        avgScore = avgScore,
+        longest = inRange.maxOfOrNull { it.distanceKm },
+        perBucket = perBucket,
+    )
 }
 
 private fun buildRange(period: Period, offset: Int, trips: List<Trip>): Range {

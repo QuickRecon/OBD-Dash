@@ -2,15 +2,17 @@ package com.obddash.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -52,40 +54,68 @@ fun TripsScreen(s: UiState, logFile: (Long) -> File, onShare: (Trip) -> Unit, on
             onShare = { onShare(open) },
             onDelete = { pendingDelete = open },
         )
-    } else Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Column(Modifier.widthIn(max = 640.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Column {
-                Text("Trips", style = MaterialTheme.typography.titleMedium)
-                Text(
-                    "Trips are recorded automatically while you're connected. Each one keeps a " +
-                        "once-a-second data log you can export as a CSV file.",
-                    color = DashColors.Muted,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-            if (s.recordingTripId != null && s.trips.none { it.id == s.recordingTripId }) {
-                DashCard(accent = DashColors.Red) {
-                    Text("Recording a trip · ${Fmt.distance(s.tripDistanceKm, s.imperial)} so far")
+    } else {
+        // Lazy so only visible cards are built. While connected the state updates many times a
+        // second; cards and the overview only redraw when their own inputs change, which is why
+        // the live distance goes to the recording trip alone.
+        val itemModifier = Modifier.widthIn(max = 640.dp).fillMaxWidth()
+        val realTrips = s.trips.count { !it.demo }
+        LazyColumn(
+            Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            item(key = "header") {
+                Column(itemModifier) {
+                    Text("Trips", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Trips are recorded automatically while you're connected. Each one keeps a " +
+                            "once-a-second data log you can export as a CSV file.",
+                        color = DashColors.Muted,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                 }
             }
-            if (s.trips.any { !it.demo }) TripHistory(s.trips, s.profile, s.imperial)
-            if (s.trips.isEmpty() && s.recordingTripId == null) {
-                DashCard { Text("No trips yet. Connect to your car and drive, and trips will show up here.") }
+            if (s.recordingTripId != null && s.trips.none { it.id == s.recordingTripId }) {
+                item(key = "recording") {
+                    Box(itemModifier) {
+                        DashCard(accent = DashColors.Red) {
+                            Text("Recording a trip · ${Fmt.distance(s.tripDistanceKm, s.imperial)} so far")
+                        }
+                    }
+                }
             }
-            s.trips.forEach { trip ->
-                TripCard(
-                    trip = trip,
-                    imperial = s.imperial,
-                    profile = s.profile,
-                    recording = trip.id == s.recordingTripId,
-                    liveDistanceKm = s.tripDistanceKm,
-                    onOpen = { openId = trip.id },
-                    onShare = { onShare(trip) },
-                    onDelete = { pendingDelete = trip },
-                )
+            if (realTrips > 0) {
+                item(key = "history") {
+                    Box(itemModifier) { TripHistory(s.trips, s.profile, s.imperial) }
+                }
+            }
+            if (s.trips.isEmpty() && s.recordingTripId == null) {
+                item(key = "empty") {
+                    Box(itemModifier) {
+                        DashCard { Text("No trips yet. Connect to your car and drive, and trips will show up here.") }
+                    }
+                }
+            } else if (s.trips.isNotEmpty()) {
+                item(key = "list-label") {
+                    SectionLabel("All trips · ${s.trips.size}", itemModifier)
+                }
+            }
+            items(s.trips, key = { it.id }) { trip ->
+                val recording = trip.id == s.recordingTripId
+                Box(itemModifier) {
+                    TripCard(
+                        trip = trip,
+                        imperial = s.imperial,
+                        profile = s.profile,
+                        recording = recording,
+                        liveDistanceKm = if (recording) s.tripDistanceKm else 0.0,
+                        onOpen = { openId = trip.id },
+                        onShare = { onShare(trip) },
+                        onDelete = { pendingDelete = trip },
+                    )
+                }
             }
         }
     }
