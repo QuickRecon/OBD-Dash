@@ -38,6 +38,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -57,6 +59,17 @@ private enum class Period(val label: String) { WEEK("Week"), MONTH("Month"), YEA
 private class Range(val title: String, val bucketStarts: List<Long>, val bucketLabels: List<String>, val unitLabel: String) {
     val start get() = bucketStarts.first()
     val end get() = bucketStarts.last()
+
+    /** Full name of each bucket for the tapped-bar caption: "Tue 1 Dec", "December 2026" or "2026". */
+    val bucketNames: List<String> by lazy {
+        val pattern = when (unitLabel) {
+            "day" -> "EEE d MMM"
+            "month" -> "MMMM yyyy"
+            else -> "yyyy"
+        }
+        val f = SimpleDateFormat(pattern, Locale.getDefault())
+        bucketStarts.dropLast(1).map { f.format(Date(it)) }
+    }
 }
 
 /**
@@ -71,6 +84,8 @@ fun TripHistory(trips: List<Trip>, profile: Profile, imperial: Boolean) {
     val range = remember(period, offset, real) { buildRange(period, offset, real) }
     // Only recalculated when the trips, period or price change, not on every live-data update.
     val t = remember(range, real, profile.pricePerLiter) { totals(real, range, profile.pricePerLiter) }
+    // Tapped bar; cleared when the period or its trips change.
+    var selected by remember(range) { mutableStateOf<Int?>(null) }
 
     Column(
         Modifier
@@ -119,9 +134,11 @@ fun TripHistory(trips: List<Trip>, profile: Profile, imperial: Boolean) {
             )
         }
 
-        DistanceBars(t.perBucket, range.bucketLabels, imperial)
+        DistanceBars(
+            t.perBucket, t.perBucketCount, range.bucketLabels, range.bucketNames, imperial, selected,
+        ) { i -> selected = if (selected == i) null else i }
         Text(
-            "Distance per ${range.unitLabel}",
+            if (selected == null) "Distance per ${range.unitLabel} · tap a bar for details" else "Tap the bar again to clear",
             color = DashColors.Muted, style = MaterialTheme.typography.labelSmall,
             modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
         )
@@ -149,47 +166,96 @@ fun TripHistory(trips: List<Trip>, profile: Profile, imperial: Boolean) {
     }
 }
 
+/**
+ * Distance per bucket. Tapping a bar highlights it with its distance in a bubble above, and the
+ * caption shows which day/month it is and how many trips it holds; tapping it again clears that.
+ */
 @Composable
-private fun DistanceBars(values: DoubleArray, labels: List<String>, imperial: Boolean) {
+private fun DistanceBars(
+    values: DoubleArray,
+    counts: IntArray,
+    labels: List<String>,
+    names: List<String>,
+    imperial: Boolean,
+    selected: Int?,
+    onSelect: (Int) -> Unit,
+) {
     val max = values.maxOrNull()?.takeIf { it > 0 } ?: 0.0
     val measurer = rememberTextMeasurer()
     val labelStyle = TextStyle(color = DashColors.Muted, fontSize = 10.sp)
-    Box(Modifier.fillMaxWidth().height(116.dp)) {
-        Canvas(Modifier.fillMaxWidth().height(116.dp)) {
+    val selectedLabelStyle = TextStyle(color = DashColors.Text, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+    val bubbleStyle = TextStyle(color = DashColors.Bg, fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = DashFonts.Display)
+    Column {
+        // Caption: max by default; the tapped bucket's name and trip count once a bar is selected.
+        Text(
+            selected?.let { i -> "${names[i]} · ${counts[i]} ${if (counts[i] == 1) "trip" else "trips"}" }
+                ?: if (max > 0) "max ${Fmt.distance(max, imperial)}" else "",
+            color = if (selected != null) DashColors.Accent else DashColors.Muted,
+            style = MaterialTheme.typography.labelSmall,
+            fontSize = 10.sp,
+            textAlign = TextAlign.End,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Canvas(
+            Modifier
+                .fillMaxWidth()
+                .height(124.dp)
+                .pointerInput(values.size) {
+                    detectTapGestures { pos ->
+                        val i = (pos.x / (size.width.toFloat() / values.size)).toInt().coerceIn(0, values.size - 1)
+                        onSelect(i)
+                    }
+                }
+        ) {
             val labelBand = 18.dp.toPx()
             val base = size.height - labelBand
-            // Leave room at the top for the "max" caption so the tallest bar never runs into it.
-            val maxBar = base - 22.dp.toPx()
+            // Room above the tallest bar for the value bubble.
+            val maxBar = base - 30.dp.toPx()
             val n = values.size
             val slot = size.width / n
             val barW = (slot * 0.62f).coerceAtMost(28.dp.toPx())
             val r = CornerRadius((barW / 2).coerceAtMost(4.dp.toPx()))
             for (i in 0 until n) {
                 val x = i * slot + (slot - barW) / 2
-                // Empty buckets get a short stub so the time axis stays readable.
-                drawRoundRect(DashColors.Track, Offset(x, base - 3.dp.toPx()), Size(barW, 3.dp.toPx()), r)
+                val isSel = selected == i
+                val dim = selected != null && !isSel
+                // Empty buckets get a short stub so the time axis stays readable; a tapped empty one lights up.
+                drawRoundRect(
+                    if (isSel) DashColors.Accent else DashColors.Track,
+                    Offset(x, base - 3.dp.toPx()), Size(barW, 3.dp.toPx()), r,
+                )
+                var top = base - 3.dp.toPx()
                 if (max > 0 && values[i] > 0) {
                     val h = (values[i] / max * maxBar).toFloat().coerceAtLeast(3.dp.toPx())
+                    top = base - h
                     drawRoundRect(
-                        Brush.verticalGradient(listOf(DashColors.Accent, DashColors.Accent2), startY = base - h, endY = base),
-                        Offset(x, base - h), Size(barW, h), r,
+                        Brush.verticalGradient(listOf(DashColors.Accent, DashColors.Accent2), startY = top, endY = base),
+                        Offset(x, top), Size(barW, h), r,
+                        alpha = if (dim) 0.35f else 1f,
                     )
                 }
-                // Centred under the bar, free to spill past a narrow slot (e.g. "29" in a month view).
-                val label = labels[i]
+                // Month view labels only every 7th day; show the tapped day's number too.
+                // Neighbours of the tapped day give way so their numbers don't run into it.
+                val crowded = labels.size > 12 && selected != null && !isSel && kotlin.math.abs(i - selected) <= 1
+                val label = if (crowded) "" else labels[i].ifEmpty { if (isSel && labels.size > 12) "${i + 1}" else "" }
                 if (label.isNotEmpty()) {
-                    val t = measurer.measure(label, labelStyle)
-                    val lx = (i * slot + slot / 2 - t.size.width / 2).coerceIn(0f, size.width - t.size.width)
-                    drawText(t, topLeft = Offset(lx, base + 4.dp.toPx()))
+                    val tl = measurer.measure(label, if (isSel) selectedLabelStyle else labelStyle)
+                    val lx = (i * slot + slot / 2 - tl.size.width / 2).coerceIn(0f, size.width - tl.size.width)
+                    drawText(tl, topLeft = Offset(lx, base + 4.dp.toPx()))
+                }
+                if (isSel) {
+                    // Value bubble above the bar, kept inside the chart at the edges.
+                    val tb = measurer.measure(Fmt.distance(values[i], imperial), bubbleStyle)
+                    val padX = 6.dp.toPx()
+                    val padY = 3.dp.toPx()
+                    val bw = tb.size.width + padX * 2
+                    val bh = tb.size.height + padY * 2
+                    val bx = (i * slot + slot / 2 - bw / 2).coerceIn(0f, size.width - bw)
+                    val by = (top - bh - 4.dp.toPx()).coerceAtLeast(0f)
+                    drawRoundRect(DashColors.Accent, Offset(bx, by), Size(bw, bh), CornerRadius(bh / 2))
+                    drawText(tb, topLeft = Offset(bx + padX, by + padY))
                 }
             }
-        }
-        if (max > 0) {
-            Text(
-                "max ${Fmt.distance(max, imperial)}",
-                color = DashColors.Muted, style = MaterialTheme.typography.labelSmall, fontSize = 10.sp,
-                modifier = Modifier.align(Alignment.TopEnd),
-            )
         }
     }
 }
@@ -250,6 +316,7 @@ private class Totals(
     val avgScore: Double?,
     val longest: Double?,
     val perBucket: DoubleArray,
+    val perBucketCount: IntArray,
 )
 
 private fun totals(real: List<Trip>, range: Range, pricePerLiter: Double?): Totals {
@@ -265,9 +332,11 @@ private fun totals(real: List<Trip>, range: Range, pricePerLiter: Double?): Tota
         list.sumOf { it.score!!.score * it.distanceKm.coerceAtLeast(0.1) } / w
     }
     val perBucket = DoubleArray(range.bucketLabels.size)
+    val perBucketCount = IntArray(range.bucketLabels.size)
     for (t in inRange) {
         val i = range.bucketStarts.indexOfLast { it <= t.id }.coerceIn(0, perBucket.size - 1)
         perBucket[i] += t.distanceKm
+        perBucketCount[i]++
     }
     return Totals(
         count = inRange.size,
@@ -279,6 +348,7 @@ private fun totals(real: List<Trip>, range: Range, pricePerLiter: Double?): Tota
         avgScore = avgScore,
         longest = inRange.maxOfOrNull { it.distanceKm },
         perBucket = perBucket,
+        perBucketCount = perBucketCount,
     )
 }
 
@@ -290,7 +360,9 @@ private fun buildRange(period: Period, offset: Int, trips: List<Trip>): Range {
 
     return when (period) {
         Period.WEEK -> {
-            while (cal.get(Calendar.DAY_OF_WEEK) != cal.firstDayOfWeek) cal.add(Calendar.DAY_OF_MONTH, -1)
+            // Weeks run Monday to Sunday, whatever the phone's locale says.
+            cal.firstDayOfWeek = Calendar.MONDAY
+            while (cal.get(Calendar.DAY_OF_WEEK) != Calendar.MONDAY) cal.add(Calendar.DAY_OF_MONTH, -1)
             cal.add(Calendar.WEEK_OF_YEAR, offset)
             val starts = (0..7).map { val c = cal.clone() as Calendar; c.add(Calendar.DAY_OF_MONTH, it); c.timeInMillis }
             val title = when (offset) {

@@ -5,7 +5,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.activity.compose.BackHandler
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -40,7 +46,29 @@ import java.util.Date
 fun TripsScreen(s: UiState, logFile: (Long) -> File, onShare: (Trip) -> Unit, onDelete: (Long) -> Unit) {
     var pendingDelete by remember { mutableStateOf<Trip?>(null) }
     var openId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var showAll by rememberSaveable { mutableStateOf(false) }
     val open = openId?.let { id -> s.trips.firstOrNull { it.id == id } }
+    val itemModifier = Modifier.widthIn(max = 640.dp).fillMaxWidth()
+
+    // One card per trip; shared by the recent list and the full list.
+    fun LazyListScope.tripItems(trips: List<Trip>) {
+        items(trips, key = { it.id }) { trip ->
+            val recording = trip.id == s.recordingTripId
+            Box(itemModifier) {
+                TripCard(
+                    trip = trip,
+                    imperial = s.imperial,
+                    profile = s.profile,
+                    recording = recording,
+                    // Only the recording trip gets the live distance, so the others don't redraw with live data.
+                    liveDistanceKm = if (recording) s.tripDistanceKm else 0.0,
+                    onOpen = { openId = trip.id },
+                    onShare = { onShare(trip) },
+                    onDelete = { pendingDelete = trip },
+                )
+            }
+        }
+    }
 
     if (open != null) {
         TripDetailScreen(
@@ -54,12 +82,35 @@ fun TripsScreen(s: UiState, logFile: (Long) -> File, onShare: (Trip) -> Unit, on
             onShare = { onShare(open) },
             onDelete = { pendingDelete = open },
         )
+    } else if (showAll) {
+        BackHandler { showAll = false }
+        LazyColumn(
+            Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            item(key = "all-header") {
+                Row(itemModifier, verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { showAll = false }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to trips", tint = DashColors.Text)
+                    }
+                    Column {
+                        Text("All trips", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "${s.trips.size} trips, newest first",
+                            color = DashColors.Muted, style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+            }
+            tripItems(s.trips)
+        }
     } else {
         // Lazy so only visible cards are built. While connected the state updates many times a
-        // second; cards and the overview only redraw when their own inputs change, which is why
-        // the live distance goes to the recording trip alone.
-        val itemModifier = Modifier.widthIn(max = 640.dp).fillMaxWidth()
+        // second; cards and the overview only redraw when their own inputs change.
         val realTrips = s.trips.count { !it.demo }
+        val recent = s.trips.take(RECENT_TRIPS)
         LazyColumn(
             Modifier.fillMaxSize(),
             contentPadding = PaddingValues(16.dp),
@@ -99,22 +150,26 @@ fun TripsScreen(s: UiState, logFile: (Long) -> File, onShare: (Trip) -> Unit, on
                 }
             } else if (s.trips.isNotEmpty()) {
                 item(key = "list-label") {
-                    SectionLabel("All trips · ${s.trips.size}", itemModifier)
+                    SectionLabel(
+                        if (s.trips.size > RECENT_TRIPS) "Recent trips · last $RECENT_TRIPS" else "Recent trips",
+                        itemModifier,
+                    ) {
+                        if (s.trips.size > RECENT_TRIPS) {
+                            Text(
+                                "See all",
+                                color = DashColors.Accent,
+                                style = MaterialTheme.typography.labelLarge,
+                                modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { showAll = true }
+                                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
                 }
             }
-            items(s.trips, key = { it.id }) { trip ->
-                val recording = trip.id == s.recordingTripId
-                Box(itemModifier) {
-                    TripCard(
-                        trip = trip,
-                        imperial = s.imperial,
-                        profile = s.profile,
-                        recording = recording,
-                        liveDistanceKm = if (recording) s.tripDistanceKm else 0.0,
-                        onOpen = { openId = trip.id },
-                        onShare = { onShare(trip) },
-                        onDelete = { pendingDelete = trip },
-                    )
+            tripItems(recent)
+            if (s.trips.size > RECENT_TRIPS) {
+                item(key = "show-all") {
+                    GhostButton("Show all ${s.trips.size} trips", { showAll = true }, itemModifier)
                 }
             }
         }
@@ -138,6 +193,9 @@ fun TripsScreen(s: UiState, logFile: (Long) -> File, onShare: (Trip) -> Unit, on
         )
     }
 }
+
+/** How many trips the Trips tab lists before "Show all". */
+private const val RECENT_TRIPS = 20
 
 @Composable
 private fun TripCard(
