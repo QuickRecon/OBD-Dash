@@ -11,17 +11,31 @@ An Android dashboard for Bluetooth ELM327 OBD-II adapters, built with Kotlin and
 
 ### Phone
 <p>
-  <img src="screenshots/phone_dashboard_demo.png" width="260" alt="Live dashboard with RPM and speed gauges and sensor tiles">
-  <img src="screenshots/phone_home.png" width="260" alt="Start screen with connect card and paired adapters">
-  <img src="screenshots/phone_profile_theme_setting.png" width="260" alt="Profile settings with units and Android Auto theme">
-  <img src="screenshots/phone_profile_car_tiles.png" width="260" alt="Android Auto tiles picker with six numbered tiles, including trip fuel average">
+  <img src="screenshots/mockups/phone_dashboard_demo.png" width="260" alt="Live dashboard with RPM and speed gauges and sensor tiles">
+  <img src="screenshots/mockups/phone_home.png" width="260" alt="Start screen with connect card and paired adapters">
+  <img src="screenshots/mockups/phone_profile_theme_setting.png" width="260" alt="Profile settings with units and Android Auto theme">
+  <img src="screenshots/mockups/phone_profile_car_tiles.png" width="260" alt="Android Auto tiles picker with six numbered tiles, including trip fuel average">
 </p>
 
 ### Trips
 <p>
-  <img src="screenshots/phone_trip_history.png" width="260" alt="Trips tab with monthly history: distance per day chart, totals for distance, fuel, cost, economy and average driving score">
-  <img src="screenshots/phone_trip_map_score.png" width="260" alt="Trip page with the route on a dark map coloured by speed, and a driving score of 76 with hard braking and acceleration counts">
-  <img src="screenshots/phone_trip_graphs.png" width="260" alt="Trip speed and RPM graphs with a marker at 10:47 and hard braking and acceleration events marked as dots">
+  <img src="screenshots/mockups/phone_trip_history.png" width="260" alt="Trips tab with monthly history: distance per day chart, totals for distance, fuel, cost, economy and average driving score">
+  <img src="screenshots/mockups/phone_trip_map_score.png" width="260" alt="Trip page with the route on a dark map coloured by speed, and a driving score of 76 with hard braking and acceleration counts">
+  <img src="screenshots/mockups/phone_trip_graphs.png" width="260" alt="Trip speed and RPM graphs with a marker at 10:47 and hard braking and acceleration events marked as dots">
+</p>
+
+### Light theme
+Pick **Profile → App theme → Light** (or System to follow the phone).
+<p>
+  <img src="screenshots/mockups/phone_dashboard_demo_light.png" width="260" alt="Live dashboard in the light theme with RPM and speed gauges and sensor tiles">
+  <img src="screenshots/mockups/phone_home_light.png" width="260" alt="Start screen in the light theme with connect card and paired adapters">
+  <img src="screenshots/mockups/phone_profile_theme_setting_light.png" width="260" alt="Profile settings in the light theme with the App theme set to Light">
+  <img src="screenshots/mockups/phone_profile_car_tiles_light.png" width="260" alt="Android Auto tiles picker in the light theme with six numbered tiles">
+</p>
+<p>
+  <img src="screenshots/mockups/phone_trip_history_light.png" width="260" alt="Trips overview in the light theme for November 2026: distance per day chart and totals for fuel, cost, economy and average score">
+  <img src="screenshots/mockups/phone_trip_map_score_light.png" width="260" alt="Trip page in the light theme with the route on a standard map coloured by speed, and a driving score of 76">
+  <img src="screenshots/mockups/phone_trip_graphs_light.png" width="260" alt="Trip speed, RPM and throttle graphs in the light theme with a marker at 12:31">
 </p>
 
 ### Android Auto
@@ -29,11 +43,11 @@ The tiles shown here were picked under **Profile → Android Auto tiles**, with 
 
 **Night**
 
-![Android Auto dashboard, night theme](screenshots/android_auto_night.png)
+![Android Auto dashboard, night theme](screenshots/mockups/android_auto_night.png)
 
 **Day**
 
-![Android Auto dashboard, day theme](screenshots/android_auto_day.png)
+![Android Auto dashboard, day theme](screenshots/mockups/android_auto_day.png)
 
 *Screenshots are from the emulator in Demo mode; the trip screenshots use sample trips. The Android Auto images show the dashboard drawn by the car renderer, without Android Auto's own frame and buttons.*
 
