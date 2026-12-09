@@ -33,7 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -114,8 +114,10 @@ fun TripDetailScreen(
 
     // Reload when the trip summary changes, so a trip that's still recording keeps growing.
     // The previous log stays on screen while a reload runs. null = still loading.
-    val result by produceState<Result<TripLog?>?>(null, logFile, trip.endMs) {
-        value = Result.success(withContext(Dispatchers.IO) { TripLog.read(logFile) })
+    var result by remember(logFile) { mutableStateOf<Result<TripLog?>?>(null) }
+    LaunchedEffect(logFile, trip.endMs) {
+        val loaded = withContext(Dispatchers.IO) { TripLog.read(logFile) }
+        result = Result.success(loaded)
     }
     val log = result?.getOrNull()
     // Scored fresh from the log for the event list; the saved score is used while it loads.

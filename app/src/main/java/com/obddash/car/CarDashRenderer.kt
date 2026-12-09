@@ -134,7 +134,7 @@ class CarDashRenderer(context: Context) {
         val minTileW = 120 * d
 
         // The user's tiles (Profile → Android Auto tiles), skipping any the car doesn't report.
-        val all = buildTiles(s)
+        val all = buildTiles(s, allFields = true)
         val chosen = s.carTiles.mapNotNull { k -> all.find { it.historyKey == k } }
 
         val gauges: RectF
@@ -426,8 +426,14 @@ class CarDashRenderer(context: Context) {
         text.textSize = valueSize
         text.color = if (t.warn) amber else textColor
         val valueY = labelY + valueSize + 2 * d
-        c.drawText(t.value, r.left + px, valueY, text)
-        val vw = text.measureText(t.value)
+        // Raw payloads and VINs can be long; scale to fit rather than drawing
+        // into adjacent tiles. Keep the original value available in the CSV.
+        val available = (r.width() - px * 2 - if (t.unit.isEmpty()) 0f else 45 * d).coerceAtLeast(1f)
+        val measured = text.measureText(t.value)
+        if (measured > available) text.textSize = (valueSize * available / measured).coerceAtLeast(10 * d)
+        val shown = ellipsize(t.value, available)
+        c.drawText(shown, r.left + px, valueY, text)
+        val vw = text.measureText(shown)
 
         text.typeface = bodyMedium
         text.textSize = 12 * d

@@ -1,3 +1,14 @@
+# Local Extended build
+
+This checkout builds **OBD Dash Extended** (`com.obddash.extended`, version 1.6-extended).
+It can coexist with the original signed upstream app. It logs all detected standard
+Mode 01 readings (decoded values plus raw payloads and sample ages) to the trip CSV,
+and offers every decoded/detected raw field as an Android Auto tile. Original CSV
+column positions remain compatible. See `../releases/2026-12-09-extended/README.txt`
+for installation, sampling semantics, validation and limitations.
+
+The original upstream documentation follows.
+
 <p align="center">
   <img src="screenshots/banner.png" alt="OBD Dash: live engine data from any ELM327 adapter, on your phone and your car's screen. Shows the Android Auto dashboard, the phone dashboard, and a trip page with its route on a map and a driving score.">
 </p>

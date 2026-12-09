@@ -27,10 +27,11 @@ class MainActivity : ComponentActivity() {
         // A dashboard shouldn't let the screen sleep.
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val controller = (application as ObdApp).controller
+        val initialTheme = controller.state.value.appTheme
         setContent {
             // Only the theme setting, so live data updates don't recompose this level.
             val theme by remember { controller.state.map { it.appTheme }.distinctUntilChanged() }
-                .collectAsStateWithLifecycle(controller.state.value.appTheme)
+                .collectAsStateWithLifecycle(initialTheme)
             val dark = when (theme) {
                 AppTheme.SYSTEM -> isSystemInDarkTheme()
                 AppTheme.LIGHT -> false

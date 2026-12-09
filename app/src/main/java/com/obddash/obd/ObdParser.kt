@@ -23,6 +23,12 @@ object ObdParser {
             }
     }
 
+    /** Preserve all payload lines that answered; no invented numeric decoder. */
+    fun rawValue(raw: String, pid: Int): String? = dataBytes(raw, pid)
+        .takeIf { it.isNotEmpty() }?.joinToString(" | ") { bytes ->
+            bytes.joinToString(" ") { "%02X".format(java.util.Locale.US, it) }
+        }
+
     fun value(pid: Pid, raw: String): Float? {
         val bytes = dataBytes(raw, pid.code).firstOrNull { it.size >= pid.bytes } ?: return null
         return pid.decode(bytes)

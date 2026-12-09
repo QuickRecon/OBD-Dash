@@ -179,10 +179,11 @@ class TripRecorder(
 
     private val timeFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
     private val writer = store.csvFile(id).bufferedWriter().apply {
-        write("time,elapsed_s,speed_kmh,rpm,throttle_pct,load_pct,coolant_c,intake_c,maf_gs,fuel_level_pct,battery_v,lat,lon\n")
+        write("time,elapsed_s,speed_kmh,rpm,throttle_pct,load_pct,coolant_c,intake_c,maf_gs,fuel_level_pct,battery_v,lat,lon," + PidCsv.header + "\n")
     }
 
-    fun update(values: Map<Pid, Float>, voltage: Float?) {
+    fun update(values: Map<Pid, Float>, voltage: Float?, raw: Map<Int, String>, sampledAt: Map<Int, Long>,
+               metadata: Map<String, String>) {
         val now = SystemClock.elapsedRealtime()
         val speed = values[Pid.SPEED] ?: 0f
         if (lastUpdate != 0L) {
@@ -213,7 +214,7 @@ class TripRecorder(
                 voltage?.let { "%.2f".format(Locale.US, it) } ?: "",
                 fix?.let { "%.6f".format(Locale.US, it.lat) } ?: "",
                 fix?.let { "%.6f".format(Locale.US, it.lon) } ?: "",
-            ).joinToString(",")
+            ).joinToString(",") + "," + PidCsv.row(values, raw, sampledAt, now, metadata)
             runCatching {
                 writer.write(row)
                 writer.write("\n")

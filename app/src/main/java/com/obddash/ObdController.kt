@@ -64,10 +64,10 @@ val DEFAULT_CAR_TILES = listOf(
     VOLTAGE_KEY, Pid.COOLANT.name, Pid.THROTTLE.name, Pid.LOAD.name, Pid.INTAKE_TEMP.name, Pid.FUEL_LEVEL.name,
 )
 
-/** Every tile key the car screen can show: battery voltage plus the dashboard PIDs other than the two gauges. */
+/** All numeric PIDs, raw PIDs, adapter fields and computed readings are selectable. */
 val CAR_TILE_KEYS: List<String> =
-    listOf(VOLTAGE_KEY) + Pid.entries.filter { it.dashboard && it != Pid.RPM && it != Pid.SPEED }.map { it.name } +
-        FUEL_AVG_KEY + FUEL_INSTANT_KEY
+    listOf(VOLTAGE_KEY) + Pid.entries.map { it.name } +
+        FUEL_AVG_KEY + FUEL_INSTANT_KEY + EXTRA_TILE_KEYS + SENSOR_CODES.map(::rawTileKey)
 
 data class PairedDevice(val name: String, val address: String, val likelyObd: Boolean)
 
@@ -101,6 +101,8 @@ data class UiState(
     /** Supported PIDs with no numeric decoder, shown as raw bytes on the Sensors tab. */
     val rawSupported: List<Int> = emptyList(),
     val rawValues: Map<Int, String> = emptyMap(),
+    /** Monotonic timestamp of each successful PID response. */
+    val sampledAt: Map<Int, Long> = emptyMap(),
     val adapterVersion: String? = null,
     val voltage: Float? = null,
     val readingsPerSec: Float = 0f,
@@ -329,7 +331,7 @@ class ObdController(app: Application) {
                     deviceName = name,
                     demo = false, values = emptyMap(), voltage = null, protocol = null,
                     codes = if (reconnecting) it.codes else CodesState(),
-                    rawValues = emptyMap(), rawSupported = emptyList(), adapterVersion = null,
+                    rawValues = emptyMap(), sampledAt = emptyMap(), rawSupported = emptyList(), adapterVersion = null,
                     carVin = if (reconnecting) it.carVin else null,
                 )
             }
@@ -394,11 +396,11 @@ class ObdController(app: Application) {
      * fast PIDs every cycle, two dashboard PIDs per cycle, one background PID per cycle.
      */
     private suspend fun pollLoop(e: Elm327, pids: Set<Pid>, rawCodes: List<Int>) {
-        val fast = pids.filter { it.fast }
-        val dashboard = pids.filter { !it.fast && it.dashboard }
-        val background: List<Int> = (pids.filter { !it.dashboard }.map { it.code } + rawCodes).sorted()
+        val fast = pids.filter { it.fast }.map { it.code }
+        val allCodes = (pids.map { it.code } + rawCodes).distinct().sorted()
         val values = HashMap<Pid, Float>()
         val raw = HashMap<Int, String>()
+        val sampledAt = HashMap<Int, Long>()
         var voltage: Float? = null
         var cycle = 0
         var dashIndex = 0
@@ -408,33 +410,35 @@ class ObdController(app: Application) {
         var rate = 0f
 
         while (currentCoroutineContext().isActive) {
-            val batch = ArrayList<Pid>(fast)
+            // Selected car tiles get the same priority as dashboard sensors. Re-evaluate
+            // every cycle so changing a tile doesn't require reconnecting the adapter.
+            val selected = _state.value.carTiles.mapNotNull(::tilePidCode).toSet()
+            val dashboard = allCodes.filter { it !in fast && (it in selected || Pid.byCode[it]?.dashboard == true) }
+            val background = allCodes.filter { it !in fast && it !in dashboard }
+            val batch = ArrayList<Int>(fast)
             repeat(min(2, dashboard.size)) { batch += dashboard[dashIndex++ % dashboard.size] }
-
-            for (pid in batch) {
-                ObdParser.value(pid, e.send(pid.command))?.let {
-                    values[pid] = it
+            if (background.isNotEmpty()) batch += background[bgIndex++ % background.size]
+            for (code in batch.distinct()) {
+                val reply = e.send("01%02X".format(java.util.Locale.US, code))
+                val payload = ObdParser.rawValue(reply, code)
+                if (payload != null) {
+                    raw[code] = payload
+                    sampledAt[code] = SystemClock.elapsedRealtime()
                     responses++
-                }
-            }
-            if (background.isNotEmpty()) {
-                val code = background[bgIndex++ % background.size]
-                val pid = Pid.byCode[code]
-                if (pid != null) {
-                    ObdParser.value(pid, e.send(pid.command))?.let { values[pid] = it; responses++ }
-                } else {
-                    e.readRaw(code)?.let { raw[code] = it; responses++ }
+                    Pid.byCode[code]?.let { pid ->
+                        val decoded = ObdParser.value(pid, reply)
+                        if (decoded != null) values[pid] = decoded else values.remove(pid)
+                    }
                 }
             }
             if (cycle++ % 8 == 0) ObdParser.voltage(e.send("ATRV"))?.let { voltage = it }
-
             val now = SystemClock.elapsedRealtime()
             if (now - windowStart >= 1000) {
                 rate = responses * 1000f / (now - windowStart)
                 responses = 0
                 windowStart = now
             }
-            publish(values.toMap(), voltage, rate, raw.toMap())
+            publish(values.toMap(), voltage, rate, raw.toMap(), sampledAt.toMap())
         }
     }
 
@@ -501,11 +505,16 @@ class ObdController(app: Application) {
         }
     }
 
-    private fun publish(values: Map<Pid, Float>, voltage: Float?, rate: Float, raw: Map<Int, String>) {
+    private fun publish(values: Map<Pid, Float>, voltage: Float?, rate: Float, raw: Map<Int, String>,
+                        sampledAt: Map<Int, Long> = (raw.keys + values.keys.map { it.code }).associateWith { SystemClock.elapsedRealtime() }) {
         val r = recorder
         var trips: List<Trip>? = null
         if (r != null) {
-            r.update(values, voltage)
+            val state = _state.value
+            r.update(values, voltage, raw, sampledAt, mapOf(
+                "vin_09_02" to state.carVin.orEmpty(), "adapter" to state.adapterVersion.orEmpty(),
+                "protocol" to state.protocol.orEmpty(), "readings_per_s" to rate.toString(),
+            ))
             val now = SystemClock.elapsedRealtime()
             if (now - lastAutosave >= AUTOSAVE_MS) {
                 lastAutosave = now
@@ -514,7 +523,7 @@ class ObdController(app: Application) {
         }
         _state.update {
             it.copy(
-                values = values, voltage = voltage, readingsPerSec = rate, rawValues = raw,
+                values = values, voltage = voltage, readingsPerSec = rate, rawValues = raw, sampledAt = sampledAt,
                 tripDistanceKm = r?.distanceKm ?: 0.0, tripFuelLiters = r?.fuelLiters, trips = trips ?: it.trips,
             )
         }
@@ -545,7 +554,7 @@ class ObdController(app: Application) {
             while (isActive) {
                 delay(HISTORY_STEP_MS)
                 val s = _state.value
-                for (pid in Pid.entries) if (pid.dashboard) pushSample(pid.name, s.values[pid])
+                for (pid in s.supported) pushSample(pid.name, s.values[pid])
                 pushSample(VOLTAGE_KEY, s.voltage)
                 pushSample(FUEL_AVG_KEY, s.tripKmPerLiter?.toFloat())
                 pushSample(FUEL_INSTANT_KEY, s.instantKmPerLiter?.toFloat())

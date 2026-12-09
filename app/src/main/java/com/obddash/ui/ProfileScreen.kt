@@ -47,6 +47,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.obddash.*
 import com.obddash.CAR_TILE_KEYS
 import com.obddash.AppTheme
 import com.obddash.CarTheme
@@ -251,14 +252,18 @@ fun ProfileScreen(
 private fun CarTilesPicker(s: UiState, onCarTiles: (List<String>) -> Unit) {
     val chosen = s.carTiles
     val full = chosen.size >= MAX_CAR_TILES
-    val rows = chosen + CAR_TILE_KEYS.filter { it !in chosen }
+    val offered = listOf(VOLTAGE_KEY) + Pid.entries.map { it.name } +
+        listOf(FUEL_AVG_KEY, FUEL_INSTANT_KEY) + EXTRA_TILE_KEYS + s.rawSupported.map(::rawTileKey)
+    val rows = chosen + offered.filter { it !in chosen }
     Column(Modifier.fillMaxWidth().glass().padding(vertical = 4.dp)) {
         rows.forEachIndexed { i, key ->
             val position = chosen.indexOf(key)
             val selected = position >= 0
             val enabled = selected || !full
             val pid = if (key in MAF_TILE_KEYS) Pid.MAF else Pid.entries.firstOrNull { it.name == key }
-            val unsupported = s.conn == ConnState.Connected && pid != null && pid !in s.supported
+            val code = tilePidCode(key)
+            val unsupported = s.conn == ConnState.Connected && code != null &&
+                code !in (s.supported.map { it.code } + s.rawSupported)
             if (i > 0) Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(1.dp).background(DashColors.Border))
             Row(
                 Modifier
@@ -324,7 +329,8 @@ private fun carTileLabel(key: String): String = when (key) {
     VOLTAGE_KEY -> "Battery voltage"
     FUEL_AVG_KEY -> "Trip fuel average"
     FUEL_INSTANT_KEY -> "Instant fuel economy"
-    else -> Pid.entries.firstOrNull { it.name == key }?.label ?: key
+    else -> EXTRA_TILE_LABELS[key] ?: Pid.entries.firstOrNull { it.name == key }?.label
+        ?: rawTileCode(key)?.let { Pid.rawNames[it] ?: "PID 01 %02X (raw)".format(it) } ?: key
 }
 
 @Composable

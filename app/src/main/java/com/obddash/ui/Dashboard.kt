@@ -33,6 +33,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.obddash.*
 import com.obddash.FUEL_AVG_KEY
 import com.obddash.FUEL_INSTANT_KEY
 import com.obddash.UiState
@@ -246,7 +247,7 @@ private fun StatusChip(text: String, color: Color) {
 
 private const val KMH_TO_MPH = 0.621371f
 
-internal fun buildTiles(s: UiState): List<TileData> {
+internal fun buildTiles(s: UiState, allFields: Boolean = false): List<TileData> {
     val tiles = mutableListOf<TileData>()
     val v = s.voltage
     tiles += TileData(
@@ -258,7 +259,7 @@ internal fun buildTiles(s: UiState): List<TileData> {
         warn = v != null && (v < 11.8f || v > 15f),
     )
     for (pid in Pid.entries) {
-        if (!pid.dashboard || pid == Pid.RPM || pid == Pid.SPEED || pid !in s.supported) continue
+        if (pid !in s.supported || (!allFields && (!pid.dashboard || pid == Pid.RPM || pid == Pid.SPEED))) continue
         val raw = s.values[pid]
         val (value, unit) = Fmt.pidValue(pid, raw, s.imperial)
         // With a tank size in the profile, the fuel tile also shows what's left in litres/gallons.
@@ -297,6 +298,16 @@ internal fun buildTiles(s: UiState): List<TileData> {
             historyKey = FUEL_AVG_KEY,
             minSpan = 1f,
         )
+    }
+    if (allFields) {
+        s.rawSupported.forEach { code ->
+            tiles += TileData(Pid.rawNames[code] ?: "PID 01 %02X".format(code),
+                s.rawValues[code] ?: "--", "raw hex", rawTileKey(code), 1f)
+        }
+        tiles += TileData("Adapter", s.adapterVersion ?: "--", "", "ADAPTER", 1f)
+        tiles += TileData("Protocol", s.protocol ?: "--", "", "PROTOCOL", 1f)
+        tiles += TileData("VIN", s.carVin ?: "--", "", "VIN", 1f)
+        tiles += TileData("Readings per second", "%.1f".format(s.readingsPerSec), "/s", "RATE", 1f)
     }
     return tiles
 }

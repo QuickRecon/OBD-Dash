@@ -11,7 +11,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import com.obddash.trips.TripLog
 import org.osmdroid.config.Configuration
@@ -49,8 +48,6 @@ internal fun speedBand(kmh: Float, imperial: Boolean): Int {
  */
 @Composable
 fun TripMap(log: TripLog, imperial: Boolean, scrub: Int?, modifier: Modifier = Modifier) {
-    val context = LocalContext.current
-    remember { configureOsmdroid(context) }
     val dots = remember { RouteDotsOverlay() }
     // What the map last drew, so recompositions for the scrub marker don't rebuild the route.
     val drawn = remember { arrayOfNulls<Any>(3) }
@@ -58,6 +55,7 @@ fun TripMap(log: TripLog, imperial: Boolean, scrub: Int?, modifier: Modifier = M
     AndroidView(
         modifier = modifier,
         factory = { ctx ->
+            configureOsmdroid(ctx)
             MapView(ctx).apply {
                 setTileSource(TileSourceFactory.MAPNIK)
                 setMultiTouchControls(true)

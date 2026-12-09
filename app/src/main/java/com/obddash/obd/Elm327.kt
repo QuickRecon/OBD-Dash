@@ -134,9 +134,9 @@ class Elm327 private constructor(private val socket: BluetoothSocket) : Closeabl
     /** Returns the set of mode-01 PID numbers the car says it supports. */
     suspend fun supportedPids(): Set<Int> {
         val result = mutableSetOf<Int>()
-        for (base in 0x00..0x60 step 0x20) {
+        for (base in 0x00..0xE0 step 0x20) {
             if (base != 0 && base !in result) break
-            result += ObdParser.supported(send("01%02X".format(base), 4000), base)
+            result += ObdParser.supported(send("01%02X".format(base), 4000), base).filter { it <= 0xFF }
         }
         return result
     }
