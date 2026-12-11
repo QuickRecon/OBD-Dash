@@ -7,7 +7,10 @@ import android.bluetooth.BluetoothSocket
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -191,23 +194,38 @@ class Elm327 private constructor(private val socket: BluetoothSocket) : Closeabl
         private const val MAX_SILENT_COMMANDS = 10
 
         @SuppressLint("MissingPermission")
-        suspend fun connect(adapter: BluetoothAdapter, device: BluetoothDevice): Elm327 =
-            withContext(Dispatchers.IO) {
-                // Discovery slows connections; cancelling needs BLUETOOTH_SCAN on 12+, so ignore failures.
-                runCatching { adapter.cancelDiscovery() }
-                val socket = openSocket(device)
-                try {
-                    ensureActive()
-                } catch (c: CancellationException) {
-                    socket.close()
-                    throw c
+        suspend fun connect(adapter: BluetoothAdapter, device: BluetoothDevice): Elm327 {
+            val opening = AtomicReference<BluetoothSocket?>()
+            try {
+                return withContext(Dispatchers.IO) {
+                    runCatching { adapter.cancelDiscovery() }
+                    suspendCancellableCoroutine { result ->
+                        // Closing RFCOMM interrupts BluetoothSocket.connect(), including its fallback.
+                        result.invokeOnCancellation { runCatching { opening.get()?.close() } }
+                        try {
+                            val socket = openSocket(device) { candidate ->
+                                opening.set(candidate)
+                                if (!result.isActive) {
+                                    candidate.close()
+                                    throw CancellationException()
+                                }
+                            }
+                            result.resume(Elm327(socket))
+                        } catch (e: Exception) {
+                            result.resumeWithException(e)
+                        }
+                    }
                 }
-                Elm327(socket)
+            } catch (e: Exception) {
+                runCatching { opening.get()?.close() }
+                throw e
             }
+        }
 
         @SuppressLint("MissingPermission")
-        private fun openSocket(device: BluetoothDevice): BluetoothSocket {
+        private fun openSocket(device: BluetoothDevice, onOpening: (BluetoothSocket) -> Unit): BluetoothSocket {
             val standard = device.createRfcommSocketToServiceRecord(SPP_UUID)
+            onOpening(standard)
             try {
                 standard.connect()
                 return standard
@@ -222,6 +240,7 @@ class Elm327 private constructor(private val socket: BluetoothSocket) : Closeabl
                     throw e
                 }
                 try {
+                    onOpening(fallback)
                     fallback.connect()
                     return fallback
                 } catch (e2: IOException) {

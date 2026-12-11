@@ -21,6 +21,16 @@ import com.obddash.ui.App
 import com.obddash.ui.ObdTheme
 
 class MainActivity : ComponentActivity() {
+    override fun onStart() {
+        super.onStart()
+        (application as ObdApp).controller.setPhoneVisible(true)
+    }
+
+    override fun onStop() {
+        if (!isChangingConfigurations) (application as ObdApp).controller.setPhoneVisible(false)
+        super.onStop()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()

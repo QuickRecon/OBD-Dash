@@ -57,6 +57,8 @@ import com.obddash.FUEL_AVG_KEY
 import com.obddash.FUEL_INSTANT_KEY
 import com.obddash.MAF_TILE_KEYS
 import com.obddash.FuelType
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import com.obddash.MAX_CAR_TILES
 import com.obddash.Profile
 import com.obddash.UiState
@@ -69,6 +71,7 @@ fun ProfileScreen(
     s: UiState,
     onChange: (Profile) -> Unit,
     onImperial: (Boolean) -> Unit,
+    onSuspendOutsideAuto: (Boolean) -> Unit,
     onCarTheme: (CarTheme) -> Unit,
     onAppTheme: (AppTheme) -> Unit,
     onCarTiles: (List<String>) -> Unit,
@@ -202,6 +205,25 @@ fun ProfileScreen(
                 "Colours for the phone app. System follows your phone's dark mode setting. " +
                     "The car screen has its own theme below.",
                 color = DashColors.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 4.dp),
+            )
+
+            SectionLabel("Android Auto connection")
+            Row(
+                Modifier.fillMaxWidth().toggleable(
+                    value = s.suspendOutsideAuto, role = Role.Switch, onValueChange = onSuspendOutsideAuto,
+                ),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Suspend background OBD outside Android Auto", modifier = Modifier.weight(1f))
+                androidx.compose.material3.Switch(
+                    checked = s.suspendOutsideAuto,
+                    onCheckedChange = null,
+                )
+            }
+            Text(
+                (if (s.projected) "Android Auto connected." else "Android Auto disconnected.") +
+                    " With this on, you can still connect manually while the phone dashboard is open.",
+                color = DashColors.Muted, style = MaterialTheme.typography.bodySmall,
             )
 
             SectionLabel("Android Auto theme")

@@ -1,11 +1,18 @@
 # Local Extended build
 
-This checkout builds **OBD Dash Extended** (`com.obddash.extended`, version 1.6-extended).
+This checkout builds **OBD Dash Extended** (`com.obddash.extended`, version 1.9-extended).
 It can coexist with the original signed upstream app. It logs all detected standard
 Mode 01 readings (decoded values plus raw payloads and sample ages) to the trip CSV,
 and offers every decoded/detected raw field as an Android Auto tile. Original CSV
 column positions remain compatible. See `../releases/2026-12-09-extended/README.txt`
 for installation, sampling semantics, validation and limitations.
+
+In **Profile → Android Auto connection**, **Suspend background OBD outside Android Auto**
+defaults to on. The app listens for projection changes while its process is running.
+Opening OBD Dash on the car screen starts the app if needed. Projection ending
+finishes the current recording and stops Bluetooth retries. You can connect manually
+while using the phone screen. Turn the setting off to keep recording phone-only
+drives with the screen locked.
 
 The original upstream documentation follows.
 

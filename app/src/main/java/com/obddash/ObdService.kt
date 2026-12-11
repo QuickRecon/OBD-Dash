@@ -66,6 +66,11 @@ class ObdService : Service() {
             return START_NOT_STICKY
         }
 
+        if (!controller.sessionAllowed) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
         if (wakeLock == null) {
             wakeLock = getSystemService(PowerManager::class.java)
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "obddash:connection")

@@ -115,6 +115,8 @@ data class UiState(
     val appTheme: AppTheme = AppTheme.DARK,
     /** Tile keys (see [CAR_TILE_KEYS]) shown on the Android Auto screen, in order. */
     val carTiles: List<String> = DEFAULT_CAR_TILES,
+    val suspendOutsideAuto: Boolean = true,
+    val projected: Boolean = false,
     val bluetoothAvailable: Boolean = true,
     val bluetoothOn: Boolean = false,
     val pairedDevices: List<PairedDevice> = emptyList(),
@@ -169,6 +171,7 @@ class ObdController(app: Application) {
                 ?.let { saved -> cleanCarTiles(saved.split(',')) }
                 ?: prefs.getString("car_tiles", null)?.let { cleanCarTiles(it.split(',') + listOf("RPM", "SPEED")) }
                 ?: DEFAULT_CAR_TILES,
+            suspendOutsideAuto = prefs.getBoolean(KEY_SUSPEND, true),
             lastAddress = prefs.getString(KEY_LAST, null),
             bluetoothAvailable = adapter != null,
             trips = tripStore.load(),
@@ -203,25 +206,59 @@ class ObdController(app: Application) {
         } catch (ignored: SecurityException) {
             emptyList()
         }
-        _state.update { it.copy(pairedDevices = devices, bluetoothOn = adapter?.isEnabled == true) }
+        _state.update { it.copy(pairedDevices = devices, bluetoothOn = runCatching { adapter?.isEnabled == true }.getOrDefault(false)) }
+    }
+
+    private var policy = BackgroundConnection(restricted = _state.value.suspendOutsideAuto)
+    val sessionAllowed get() = policy.sessionAllowed
+
+    private fun enforcePolicy() {
+        if (!sessionAllowed && (_state.value.conn == ConnState.Connecting || _state.value.conn == ConnState.Connected)) {
+            disconnect()
+        }
+    }
+
+    fun setPhoneVisible(visible: Boolean) {
+        policy = policy.copy(phoneVisible = visible)
+        enforcePolicy()
+    }
+
+    fun setProjected(projected: Boolean) {
+        if (projected == policy.projected) return
+        policy = policy.copy(projected = projected, manual = false)
+        _state.update { it.copy(projected = projected) }
+        if (projected && policy.restricted) connectLastIfIdle() else enforcePolicy()
+    }
+
+    fun setSuspendOutsideAuto(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SUSPEND, enabled).apply()
+        policy = policy.copy(restricted = enabled)
+        _state.update { it.copy(suspendOutsideAuto = enabled) }
+        enforcePolicy()
     }
 
     /** Reconnects to the last used adapter once per app launch. */
     fun autoConnectOnce() {
-        if (autoConnectTried) return
+        if (autoConnectTried || !policy.automaticAllowed) return
         autoConnectTried = true
         val s = _state.value
         val last = s.lastAddress ?: return
-        if (s.conn == ConnState.Idle && s.pairedDevices.any { it.address == last }) connect(last)
+        if (s.conn == ConnState.Idle && s.pairedDevices.any { it.address == last }) connectLastIfIdle()
     }
 
     /** Connects to the last used adapter unless already connected/connecting. Used by Android Auto. */
+    @SuppressLint("MissingPermission")
     fun connectLastIfIdle(): Boolean {
+        if (!policy.automaticAllowed) return false
         val s = _state.value
         if (s.conn == ConnState.Connected || s.conn == ConnState.Connecting) return true
         val last = s.lastAddress ?: return false
+        val available = runCatching {
+            adapter?.isEnabled == true && adapter.bondedDevices.any { it.address == last }
+        }.getOrDefault(false)
+        if (!available) return false
         autoConnectTried = true
-        connect(last)
+        beginConnection(last)
         return true
     }
 
@@ -308,6 +345,11 @@ class ObdController(app: Application) {
     private var reconnectAttempt = 0
 
     fun connect(address: String) {
+        policy = policy.copy(manual = true)
+        if (sessionAllowed) beginConnection(address)
+    }
+
+    private fun beginConnection(address: String) {
         stopSession()
         reconnectAttempt = 0
         startSession(address)
@@ -483,6 +525,8 @@ class ObdController(app: Application) {
 
     /** Simulated drive so the app can be tried without a car. */
     fun startDemo() {
+        policy = policy.copy(manual = true)
+        if (!sessionAllowed) return
         stopSession()
         demoCodesCleared = false
         _state.update {
@@ -593,6 +637,7 @@ class ObdController(app: Application) {
     }
 
     fun disconnect() {
+        policy = policy.copy(manual = false)
         stopSession()
         _state.update {
             it.copy(
@@ -829,6 +874,7 @@ class ObdController(app: Application) {
         const val KEY_CAR_THEME = "car_theme"
         const val KEY_APP_THEME = "app_theme"
         const val KEY_CAR_TILES = "car_plot_tiles"
+        const val KEY_SUSPEND = "suspend_outside_android_auto"
         const val KEY_LAST = "last_device"
         const val AUTOSAVE_MS = 30_000L
 

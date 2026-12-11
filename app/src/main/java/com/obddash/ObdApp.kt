@@ -1,9 +1,10 @@
 package com.obddash
 
 import android.app.Application
+import androidx.car.app.connection.CarConnection
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
@@ -13,6 +14,9 @@ class ObdApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        CarConnection(this).type.observeForever { type ->
+            controller.setProjected(type == CarConnection.CONNECTION_TYPE_PROJECTION)
+        }
         // Keep a foreground service running whenever we're connected or (re)connecting,
         // so Android doesn't kill the process mid-trip.
         MainScope().launch {
@@ -21,7 +25,7 @@ class ObdApp : Application() {
                 .distinctUntilChanged()
                 // Skip the initial "idle": if the system is restarting a killed service, stopping
                 // it here would race with it reconnecting.
-                .drop(1)
+                .dropWhile { active -> !active }
                 .collect { active ->
                     if (active) ObdService.start(this@ObdApp) else ObdService.stop(this@ObdApp)
                 }

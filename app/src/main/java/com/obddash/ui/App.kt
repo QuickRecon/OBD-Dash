@@ -170,7 +170,7 @@ fun App(vm: ObdController = (LocalContext.current.applicationContext as ObdApp).
     LaunchedEffect(Unit) {
         if (!allRequestedGranted()) permissionLauncher.launch(requested)
     }
-    LaunchedEffect(hasPermission, s.bluetoothOn, s.pairedDevices) {
+    LaunchedEffect(hasPermission, s.bluetoothOn, s.pairedDevices, s.suspendOutsideAuto, s.projected) {
         if (hasPermission && s.bluetoothOn && s.pairedDevices.isNotEmpty()) vm.autoConnectOnce()
     }
 
@@ -180,6 +180,7 @@ fun App(vm: ObdController = (LocalContext.current.applicationContext as ObdApp).
                 s = s,
                 onChange = vm::updateProfile,
                 onImperial = vm::setImperial,
+                onSuspendOutsideAuto = vm::setSuspendOutsideAuto,
                 onCarTheme = vm::setCarTheme,
                 onAppTheme = vm::setAppTheme,
                 onCarTiles = vm::setCarTiles,
