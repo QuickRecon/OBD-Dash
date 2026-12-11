@@ -1,6 +1,6 @@
 # Local Extended build
 
-This checkout builds **OBD Dash Extended** (`com.obddash.extended`, version 1.11-extended).
+This checkout builds **OBD Dash Extended** (`com.obddash.extended`, version 1.12-extended).
 It can coexist with the original signed upstream app. It logs all detected standard
 Mode 01 readings (decoded values plus raw payloads and sample ages) to the trip CSV,
 and offers every decoded/detected raw field as an Android Auto tile. Original CSV
@@ -18,7 +18,7 @@ finishes the current recording and stops Bluetooth retries. You can connect manu
 while using the phone screen. Turn the setting off to keep recording phone-only
 drives with the screen locked.
 
-**Codes → Ranger fault reports** saves a dated text report on the first eligible
+**Diag → Ranger fault reports** saves a dated text report on the first eligible
 Ranger connection after updating. Tap **Scan PCM and TCM** to repeat. Open a
 dated entry to read it offline or share the file. The scan requests stored,
 pending, permanent and module-specific DTC records, UDS snapshots and supported
@@ -26,6 +26,15 @@ Mode 02 freeze-frame fields. Each report includes raw responses and distinguishe
 unavailable data from an explicit empty list. Interrupted scans retain the
 responses already written. Vehicle-specific snapshot fields may require later
 decoding.
+
+Under **Diag → Parked module scan**, enter a physical socket label and confirm
+Park with the ignition on. The app queries PCM, TCM, ABS, 4WD, gateway and BCM
+once on 11-bit 500 kbit/s CAN. It can use the saved adapter directly if that
+socket does not answer standard emissions requests. Each module has an explicit
+response-address filter. A dated report retains the request/reply addresses,
+raw replies, DTCs and status bytes. The comparison shows the latest result for
+each label, including negative replies, silence and unfinished rows. Tap an
+older entry to inspect or share it offline.
 
 The original upstream documentation follows.
 

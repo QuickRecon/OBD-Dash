@@ -48,6 +48,7 @@ import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -100,6 +101,7 @@ enum class Tab(val label: String, val icon: ImageVector) {
     Live("Live", Icons.Default.Home),
     Sensors("Sensors", Icons.AutoMirrored.Filled.List),
     Codes("Codes", Icons.Default.Warning),
+    Diag("Diag", Icons.Default.Build),
     Trips("Trips", Icons.Default.Place),
 }
 
@@ -241,7 +243,8 @@ fun App(vm: ObdController = (LocalContext.current.applicationContext as ObdApp).
                                 )
                             }
                             Tab.Sensors -> SensorsScreen(s)
-                            Tab.Codes -> CodesScreen(s, onRead = vm::readCodes, onClear = vm::clearCodes, onScan = vm::scanFaults)
+                            Tab.Codes -> CodesScreen(s, onRead = vm::readCodes, onClear = vm::clearCodes)
+                            Tab.Diag -> DiagScreen(s, onScan = vm::scanFaults, onParked = vm::scanParked)
                             Tab.Trips -> TripsScreen(
                                 s,
                                 logFile = vm::tripLogFile,
@@ -285,6 +288,7 @@ private fun TabRail(selected: Tab, s: UiState, onSelect: (Tab) -> Unit) {
             .padding(start = 12.dp, top = 8.dp, bottom = 12.dp)
             .width(76.dp)
             .glass(RoundedCornerShape(26.dp))
+            .verticalScroll(rememberScrollState())
             .padding(6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
     ) {

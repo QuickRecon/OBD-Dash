@@ -118,6 +118,29 @@ class Elm327 private constructor(private val socket: BluetoothSocket) : Closeabl
         }
     }
 
+    /** Inventory can use a dedicated socket even when emissions PID 00 is unreachable. */
+    internal suspend fun initializeParked() {
+        send("ATZ", 4000)
+        for (cmd in listOf("ATE0", "ATL0", "ATS0", "ATH0", "ATCAF1", "ATSP6")) {
+            if (send(cmd).lineSequence().none { it.trim() == "OK" }) throw IOException("Adapter refused $cmd")
+        }
+    }
+
+    internal suspend fun inventory(module: ParkedModule): String = lock.withLock {
+        try {
+            if (exchange("ATSH${module.tx}") != "OK" || exchange("ATCRA${module.rx}") != "OK")
+                throw IOException("Adapter refused addressing for ${module.label}")
+            exchange("1902AF", 3500)
+        } finally {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                if (runCatching { exchange("ATCRA") == "OK" && exchange("ATSH7DF") == "OK" }.getOrDefault(false).not()) {
+                    close()
+                    throw IOException("Could not restore CAN filters and broadcast address")
+                }
+            }
+        }
+    }
+
     private var lastVehicleRequest = -125L
 
     private suspend fun exchange(command: String, timeoutMs: Long = 1500): String {

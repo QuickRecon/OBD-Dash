@@ -93,6 +93,7 @@ enum class AppTheme(val label: String) { SYSTEM("System"), LIGHT("Light"), DARK(
 
 data class UiState(
     val scanningFaults: Boolean = false,
+    val parkedScanNote: String = "",
     val faultScanNote: String = "",
     val faultReports: List<File> = emptyList(),
     val conn: ConnState = ConnState.Idle,
@@ -226,6 +227,7 @@ class ObdController(app: Application) {
     }
 
     fun setPhoneVisible(visible: Boolean) {
+        if (!visible && parkedScanActive) faultJob?.cancel()
         policy = policy.copy(phoneVisible = visible)
         enforcePolicy()
     }
@@ -795,6 +797,74 @@ class ObdController(app: Application) {
     fun tripCsv(id: Long): File? = tripStore.csvFile(id).takeIf { it.exists() && it.length() > 0 }
 
     // ---------------------------------------------------------------- trouble codes
+
+    private var parkedScanActive = false
+
+    fun scanParked(socketLabel: String) {
+        val s = state.value
+        val label = socketLabel.trim()
+        if (label.isEmpty() || label.length > 40 || label.any(Char::isISOControl)) return
+        if (!policy.phoneVisible || s.demo || s.scanningFaults || s.codes.loading || s.conn == ConnState.Connecting) return
+        val live = if (s.conn == ConnState.Connected) elm ?: return else null
+        if (live != null && !live.rangerAddressing) {
+            _state.update { it.copy(parkedScanNote = "Parked scan requires 11-bit 500 kbit/s CAN.") }
+            return
+        }
+        if (live == null && (adapter == null || s.lastAddress == null)) {
+            _state.update { it.copy(parkedScanNote = "Connect to your OBD adapter once to save it.") }
+            return
+        }
+        fun ensureStationary() {
+            val current = state.value
+            if (live != null && (current.values[Pid.SPEED] ?: 0f) > 0f)
+                throw IOException("Vehicle speed indicates movement.")
+        }
+        parkedScanActive = true
+        _state.update { it.copy(scanningFaults = true, parkedScanNote = "Checking modules on $label…") }
+        faultJob = scope.launch {
+            var note = "Parked scan interrupted."
+            var dedicated: Elm327? = null
+            try {
+                ensureStationary()
+                val link = live ?: Elm327.connect(adapter!!, adapter.getRemoteDevice(s.lastAddress!!)).also {
+                    dedicated = it
+                    it.initializeParked()
+                }
+                withContext(Dispatchers.IO) {
+                    reportsDir.mkdirs()
+                    val now = java.time.ZonedDateTime.now()
+                    val stamp = now.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss.SSS"))
+                    val file = File.createTempFile("Socket_$stamp-", ".txt", reportsDir)
+                    file.bufferedWriter().use { writer ->
+                        fun line(text: String) { writer.appendLine(text); writer.flush() }
+                        line("Parked module inventory · $now")
+                        line("Socket: $label")
+                        line("11-bit CAN, 500 kbit/s. Read DTCs by status 19 02 AF. Missing rows were not tested.")
+                        for (module in com.obddash.obd.ParkedModule.entries) {
+                            delay(150)
+                            ensureStationary()
+                            line("\n${module.label} · TX ${module.tx} / RX ${module.rx}")
+                            val raw = link.inventory(module)
+                            val reply = com.obddash.obd.ModuleReply.parse(raw)
+                            line("Raw: " + raw.lineSequence().joinToString(" | ").ifBlank { "Timeout" })
+                            line("Result\t${module.label}\t${reply.outcome}")
+                            reply.details.forEach(::line)
+                        }
+                        line("Inventory complete.")
+                    }
+                }
+                note = "Parked inventory saved for $label."
+            } catch (c: CancellationException) {
+                throw c
+            } catch (e: Exception) {
+                note = "Parked scan stopped: ${e.localizedMessage}"
+            } finally {
+                dedicated?.close()
+                parkedScanActive = false
+                _state.update { it.copy(scanningFaults = false, parkedScanNote = note, faultReports = reports()) }
+            }
+        }
+    }
 
     fun scanFaults() {
         val e = elm ?: return
