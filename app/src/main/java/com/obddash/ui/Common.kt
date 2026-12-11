@@ -150,9 +150,9 @@ object Fmt {
     }
 
     fun economy(litersPer100Km: Double?, imperial: Boolean) = when {
-        litersPer100Km == null || litersPer100Km <= 0 -> "--"
+        litersPer100Km == null || litersPer100Km < 0 || (imperial && litersPer100Km == 0.0) -> "--"
         imperial -> "%.1f mpg".format(235.215 / litersPer100Km)
-        else -> "%.1f km/L".format(100.0 / litersPer100Km)
+        else -> "%.1f L/100 km".format(litersPer100Km)
     }
 
     /** Formats a decoded PID value, converting to imperial where it applies. Returns (value, unit). */

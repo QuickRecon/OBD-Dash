@@ -9,6 +9,8 @@ import com.obddash.obd.Dtc
 import com.obddash.obd.EcuNotRespondingException
 import com.obddash.obd.Elm327
 import com.obddash.obd.ObdParser
+import com.obddash.obd.RangerPid
+import com.obddash.obd.RangerSample
 import com.obddash.obd.Pid
 import com.obddash.obd.Readiness
 import com.obddash.trips.DrivingScore
@@ -47,14 +49,12 @@ enum class ConnState { Idle, Connecting, Connected, Error }
 const val HISTORY_STEP_MS = 250L
 const val HISTORY_POINTS = 240
 const val VOLTAGE_KEY = "VOLTAGE"
-/** History/tile key for the current trip's average fuel economy (stored in km/L). */
+/** History/tile key for the current trip's average fuel economy. */
 const val FUEL_AVG_KEY = "FUEL_AVG"
-/** History/tile key for instant fuel economy right now (stored in km/L). */
+/** History/tile key for instant fuel economy right now. */
 const val FUEL_INSTANT_KEY = "FUEL_INSTANT"
 /** Tiles computed from the MAF fuel estimate, so they need a MAF sensor. */
 val MAF_TILE_KEYS = setOf(FUEL_AVG_KEY, FUEL_INSTANT_KEY)
-/** Instant economy is capped here: coasting with little air flow would otherwise read in the hundreds. */
-const val INSTANT_KM_PER_L_MAX = 50.0
 
 /** Most tiles the Android Auto screen can fit (2 × 3 full screen, 3 × 2 split screen). */
 const val MAX_CAR_TILES = 6
@@ -103,6 +103,7 @@ data class UiState(
     val rawValues: Map<Int, String> = emptyMap(),
     /** Monotonic timestamp of each successful PID response. */
     val sampledAt: Map<Int, Long> = emptyMap(),
+    val transmission: Map<RangerPid, RangerSample> = emptyMap(),
     val adapterVersion: String? = null,
     val voltage: Float? = null,
     val readingsPerSec: Float = 0f,
@@ -128,23 +129,19 @@ data class UiState(
     val carVin: String? = null,
     val vinReading: Boolean = false,
 ) {
-    /** Live average economy for the current trip in km/L; null until 0.5 km driven (too noisy before). */
-    val tripKmPerLiter: Double?
-        get() = tripFuelLiters?.takeIf { it > 0 && tripDistanceKm >= 0.5 }?.let { tripDistanceKm / it }
+    val tripLitersPer100Km: Double?
+        get() = tripFuelLiters?.takeIf { tripDistanceKm >= 0.5 }?.let { 100 * it / tripDistanceKm }
 
-    /**
-     * Economy right now in km/L: speed divided by fuel flow (MAF → L/h, same estimate as trips).
-     * 0 when stopped; capped at [INSTANT_KM_PER_L_MAX]; null without speed or MAF readings.
-     */
-    val instantKmPerLiter: Double?
+    val instantLitersPer100Km: Double?
         get() {
+            val speed = values[Pid.SPEED]?.takeIf { it >= 1f } ?: return null
             val maf = values[Pid.MAF] ?: return null
-            val speed = values[Pid.SPEED] ?: return null
-            if (speed < 1f) return 0.0
-            val litersPerHour = maf * 3600.0 / profile.fuel.afr / profile.fuel.densityGPerL
-            if (litersPerHour <= 0.0) return INSTANT_KM_PER_L_MAX
-            return (speed / litersPerHour).coerceAtMost(INSTANT_KM_PER_L_MAX)
+            return 100 * (maf * 3600.0 / profile.fuel.afr / profile.fuel.densityGPerL) / speed
         }
+
+    fun economyDisplay(value: Double?): Double? =
+        if (imperial) value?.takeIf { it > 0 }?.let { 235.215 / it } else value
+
 }
 
 /** App-wide OBD connection and state, shared by the phone UI and the Android Auto screen. */
@@ -329,7 +326,7 @@ class ObdController(app: Application) {
                     message = if (reconnecting) "Connection lost. Reconnecting ($reconnectAttempt/$MAX_RECONNECTS)…"
                     else "Connecting to $name…",
                     deviceName = name,
-                    demo = false, values = emptyMap(), voltage = null, protocol = null,
+                    demo = false, transmission = emptyMap(), values = emptyMap(), voltage = null, protocol = null,
                     codes = if (reconnecting) it.codes else CodesState(),
                     rawValues = emptyMap(), sampledAt = emptyMap(), rawSupported = emptyList(), adapterVersion = null,
                     carVin = if (reconnecting) it.carVin else null,
@@ -374,7 +371,7 @@ class ObdController(app: Application) {
                     reconnectAttempt++
                     _state.update {
                         it.copy(
-                            conn = ConnState.Connecting, values = emptyMap(),
+                            conn = ConnState.Connecting, transmission = emptyMap(), values = emptyMap(),
                             message = "Connection lost. Reconnecting ($reconnectAttempt/$MAX_RECONNECTS)…",
                         )
                     }
@@ -385,7 +382,7 @@ class ObdController(app: Application) {
                     historyJob?.cancel()
                     historyJob = null
                     finishTrip()
-                    _state.update { it.copy(conn = ConnState.Error, message = friendlyError(t), values = emptyMap()) }
+                    _state.update { it.copy(conn = ConnState.Error, message = friendlyError(t), transmission = emptyMap(), values = emptyMap()) }
                 }
             }
         }
@@ -393,7 +390,7 @@ class ObdController(app: Application) {
 
     /**
      * Three priority tiers so the dashboard stays responsive however many PIDs the car offers:
-     * fast PIDs every cycle, two dashboard PIDs per cycle, one background PID per cycle.
+     * fast PIDs every cycle, two dashboard PIDs and three background PIDs per cycle.
      */
     private suspend fun pollLoop(e: Elm327, pids: Set<Pid>, rawCodes: List<Int>) {
         val fast = pids.filter { it.fast }.map { it.code }
@@ -401,6 +398,8 @@ class ObdController(app: Application) {
         val values = HashMap<Pid, Float>()
         val raw = HashMap<Int, String>()
         val sampledAt = HashMap<Int, Long>()
+        val transmission = mutableMapOf<RangerPid, RangerSample>()
+        val nextAttempt = mutableMapOf<RangerPid, Long>()
         var voltage: Float? = null
         var cycle = 0
         var dashIndex = 0
@@ -408,6 +407,7 @@ class ObdController(app: Application) {
         var responses = 0
         var windowStart = SystemClock.elapsedRealtime()
         var rate = 0f
+        var quietCycles = 0
 
         while (currentCoroutineContext().isActive) {
             // Selected car tiles get the same priority as dashboard sensors. Re-evaluate
@@ -417,11 +417,16 @@ class ObdController(app: Application) {
             val background = allCodes.filter { it !in fast && it !in dashboard }
             val batch = ArrayList<Int>(fast)
             repeat(min(2, dashboard.size)) { batch += dashboard[dashIndex++ % dashboard.size] }
-            if (background.isNotEmpty()) batch += background[bgIndex++ % background.size]
-            for (code in batch.distinct()) {
+            repeat(min(3, background.size)) { batch += background[bgIndex++ % background.size] }
+            // Read engine RPM last so the next TCM turbine sample can be compared with it.
+            val requests = if (quietCycles >= 2) listOf(0) else batch.distinct().sortedBy { it == Pid.RPM.code }
+            var answered = false
+            for (code in requests) {
                 val reply = e.send("01%02X".format(java.util.Locale.US, code))
                 val payload = ObdParser.rawValue(reply, code)
                 if (payload != null) {
+                    answered = true
+                    if (code == 0) continue
                     raw[code] = payload
                     sampledAt[code] = SystemClock.elapsedRealtime()
                     responses++
@@ -431,6 +436,35 @@ class ObdController(app: Application) {
                     }
                 }
             }
+            if (!answered) {
+                quietCycles++
+                values.clear()
+                raw.clear()
+                sampledAt.clear()
+                transmission.clear()
+                _state.update { it.copy(values = emptyMap(), transmission = emptyMap(), rawValues = emptyMap(),
+                    sampledAt = emptyMap(), readingsPerSec = 0f) }
+                delay(min(quietCycles, 5) * 1000L)
+                continue
+            }
+            val waking = quietCycles >= 2
+            quietCycles = 0
+            if (waking) continue
+            val state = _state.value
+            val ranger = state.carVin?.startsWith("MNAUMA") == true ||
+                (state.profile.make.trim().equals("Ford", true) && state.profile.model.contains("Ranger", true))
+            if (ranger && e.rangerAddressing) {
+                val started = SystemClock.elapsedRealtime()
+                val due = RangerPid.entries.filter { started >= nextAttempt.getOrDefault(it, 0L) }
+                    .sortedBy { it != RangerPid.TURBINE }
+                val received = e.readRanger(due)
+                for (field in due) {
+                    val sample = received[field]
+                    if (sample == null) transmission.remove(field) else transmission[field] = sample
+                    nextAttempt[field] = SystemClock.elapsedRealtime() + if (sample == null) 60000 else field.periodMs
+                }
+                responses += received.size
+            }
             if (cycle++ % 8 == 0) ObdParser.voltage(e.send("ATRV"))?.let { voltage = it }
             val now = SystemClock.elapsedRealtime()
             if (now - windowStart >= 1000) {
@@ -438,7 +472,7 @@ class ObdController(app: Application) {
                 responses = 0
                 windowStart = now
             }
-            publish(values.toMap(), voltage, rate, raw.toMap(), sampledAt.toMap())
+            publish(values.toMap(), voltage, rate, raw.toMap(), sampledAt.toMap(), transmission.toMap())
         }
     }
 
@@ -448,7 +482,7 @@ class ObdController(app: Application) {
         demoCodesCleared = false
         _state.update {
             it.copy(
-                conn = ConnState.Connected, demo = true, deviceName = "Demo", message = null,
+                conn = ConnState.Connected, demo = true, transmission = emptyMap(), deviceName = "Demo", message = null,
                 protocol = "Simulated data", voltage = 14.1f, codes = CodesState(),
                 supported = Pid.entries.filter { p -> p.dashboard }.toSet() + DEMO_EXTRAS,
                 rawSupported = DEMO_RAW.keys.sorted(), rawValues = DEMO_RAW, adapterVersion = "Demo adapter",
@@ -506,7 +540,8 @@ class ObdController(app: Application) {
     }
 
     private fun publish(values: Map<Pid, Float>, voltage: Float?, rate: Float, raw: Map<Int, String>,
-                        sampledAt: Map<Int, Long> = (raw.keys + values.keys.map { it.code }).associateWith { SystemClock.elapsedRealtime() }) {
+                        sampledAt: Map<Int, Long> = (raw.keys + values.keys.map { it.code }).associateWith { SystemClock.elapsedRealtime() },
+                        transmission: Map<RangerPid, RangerSample> = emptyMap()) {
         val r = recorder
         var trips: List<Trip>? = null
         if (r != null) {
@@ -514,7 +549,24 @@ class ObdController(app: Application) {
             r.update(values, voltage, raw, sampledAt, mapOf(
                 "vin_09_02" to state.carVin.orEmpty(), "adapter" to state.adapterVersion.orEmpty(),
                 "protocol" to state.protocol.orEmpty(), "readings_per_s" to rate.toString(),
-            ))
+            ) + buildMap {
+                val snapshot = SystemClock.elapsedRealtime()
+                val turbine = transmission[RangerPid.TURBINE]
+                val engineAt = sampledAt[Pid.RPM.code]
+                val rpm = values[Pid.RPM]
+                if (turbine != null && engineAt != null && rpm != null) {
+                    val skew = turbine.at - engineAt
+                    if (kotlin.math.abs(skew) <= 500 && snapshot - minOf(engineAt, turbine.at) <= 2000) {
+                        put("converter_slip_est_rpm", (rpm - turbine.value).toString())
+                        put("turbine_minus_engine_sample_ms", skew.toString())
+                    }
+                }
+                for ((field, sample) in transmission) {
+                    put(field.column, sample.value.toString())
+                    put(field.rawColumn, sample.raw)
+                    put(field.ageColumn, (snapshot - sample.at).toString())
+                }
+            })
             val now = SystemClock.elapsedRealtime()
             if (now - lastAutosave >= AUTOSAVE_MS) {
                 lastAutosave = now
@@ -523,7 +575,7 @@ class ObdController(app: Application) {
         }
         _state.update {
             it.copy(
-                values = values, voltage = voltage, readingsPerSec = rate, rawValues = raw, sampledAt = sampledAt,
+                transmission = transmission, values = values, voltage = voltage, readingsPerSec = rate, rawValues = raw, sampledAt = sampledAt,
                 tripDistanceKm = r?.distanceKm ?: 0.0, tripFuelLiters = r?.fuelLiters, trips = trips ?: it.trips,
             )
         }
@@ -533,7 +585,7 @@ class ObdController(app: Application) {
         stopSession()
         _state.update {
             it.copy(
-                conn = ConnState.Idle, message = null, demo = false, values = emptyMap(), voltage = null,
+                conn = ConnState.Idle, message = null, demo = false, transmission = emptyMap(), values = emptyMap(), voltage = null,
                 protocol = null, history = emptyMap(), rawValues = emptyMap(), rawSupported = emptyList(),
                 adapterVersion = null, carVin = null, vinReading = false,
             )
@@ -555,9 +607,10 @@ class ObdController(app: Application) {
                 delay(HISTORY_STEP_MS)
                 val s = _state.value
                 for (pid in s.supported) pushSample(pid.name, s.values[pid])
+                for ((field, sample) in s.transmission) pushSample(field.name, sample.value)
                 pushSample(VOLTAGE_KEY, s.voltage)
-                pushSample(FUEL_AVG_KEY, s.tripKmPerLiter?.toFloat())
-                pushSample(FUEL_INSTANT_KEY, s.instantKmPerLiter?.toFloat())
+                pushSample(FUEL_AVG_KEY, s.economyDisplay(s.tripLitersPer100Km)?.toFloat())
+                pushSample(FUEL_INSTANT_KEY, s.economyDisplay(s.instantLitersPer100Km)?.toFloat())
                 val snapshot = history.mapValues { (_, q) -> q.toFloatArray() }
                 _state.update { it.copy(history = snapshot) }
             }

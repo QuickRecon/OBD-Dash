@@ -280,21 +280,28 @@ internal fun buildTiles(s: UiState, allFields: Boolean = false): List<TileData> 
                 (pid == Pid.FUEL_LEVEL && raw != null && raw < 12f),
         )
     }
+    for ((field, sample) in s.transmission) {
+        val temperature = field == com.obddash.obd.RangerPid.SUMP
+        val fahrenheit = temperature && s.imperial
+        val value = if (fahrenheit) sample.value * 1.8f + 32 else sample.value
+        tiles += TileData(field.label, (if (temperature) "%.1f" else "%.0f").format(value),
+            if (fahrenheit) "°F" else field.unit, field.name, 1f)
+    }
     // Instant economy and trip average, from the same MAF fuel estimate as the Trips tab,
     // so only with a MAF sensor.
     if (Pid.MAF in s.supported) {
         tiles += TileData(
             label = "Instant economy",
-            value = s.instantKmPerLiter?.let { "%.1f".format(if (s.imperial) it * KM_PER_L_TO_MPG else it) } ?: "--",
-            unit = if (s.imperial) "mpg" else "km/L",
+            value = s.economyDisplay(s.instantLitersPer100Km)?.let { "%.1f".format(it) } ?: "--",
+            unit = if (s.imperial) "mpg" else "L/100 km",
             historyKey = FUEL_INSTANT_KEY,
             minSpan = 2f,
         )
-        val kmL = s.tripKmPerLiter
+        val economy = s.economyDisplay(s.tripLitersPer100Km)
         tiles += TileData(
             label = "Trip fuel avg",
-            value = kmL?.let { "%.1f".format(if (s.imperial) it * KM_PER_L_TO_MPG else it) } ?: "--",
-            unit = if (s.imperial) "mpg" else "km/L",
+            value = economy?.let { "%.1f".format(it) } ?: "--",
+            unit = if (s.imperial) "mpg" else "L/100 km",
             historyKey = FUEL_AVG_KEY,
             minSpan = 1f,
         )
@@ -311,6 +318,3 @@ internal fun buildTiles(s: UiState, allFields: Boolean = false): List<TileData> 
     }
     return tiles
 }
-
-/** km/L → US mpg (same factor as Fmt.economy's 235.215 / L/100km). */
-private const val KM_PER_L_TO_MPG = 2.35215

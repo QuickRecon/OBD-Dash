@@ -12,8 +12,8 @@ android {
         applicationId = "com.obddash.extended"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
-        versionName = "1.6-extended"
+        versionCode = 10
+        versionName = "1.7-extended"
     }
 
     buildTypes {

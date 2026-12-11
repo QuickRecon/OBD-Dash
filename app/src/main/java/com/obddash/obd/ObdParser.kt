@@ -9,18 +9,47 @@ object ObdParser {
      * Returns the data bytes following "41 <pid>" for every ECU line that answered.
      * Works with spaces on or off, echo on or off, and multi-ECU replies.
      */
-    fun dataBytes(raw: String, pid: Int): List<IntArray> {
-        val marker = "41%02X".format(pid)
-        return raw.uppercase()
-            .split('\r', '\n')
-            .mapNotNull { line ->
-                val compact = line.replace(" ", "")
-                val i = compact.indexOf(marker)
-                if (i < 0) return@mapNotNull null
-                val hex = compact.substring(i + marker.length).takeWhile { it.isHex() }
-                if (hex.length < 2) return@mapNotNull null
-                IntArray(hex.length / 2) { hex.substring(it * 2, it * 2 + 2).toInt(16) }
+    fun dataBytes(raw: String, pid: Int): List<IntArray> =
+        payloads(raw, "41%02X".format(java.util.Locale.US, pid))
+
+    /** ATH0/CAF1 returns short messages directly, and longer ones as a byte
+     * count followed by numbered lines. Publish only complete messages. */
+    fun payloads(raw: String, marker: String): List<IntArray> {
+        val result = mutableListOf<IntArray>()
+        fun emit(message: String) {
+            if (!message.startsWith(marker) || message.length <= marker.length ||
+                message.length % 2 != 0 || !message.all { it.isHex() }) return
+            result += message.drop(marker.length).chunked(2).map { it.toInt(16) }.toIntArray()
+        }
+        var expected = 0
+        var frame = 0
+        val buffer = StringBuilder()
+        for (original in raw.uppercase().lineSequence()) {
+            val line = original.trim().replace(" ", "")
+            if (line.isEmpty()) continue
+            if (line.length == 3 && line.all { it.isHex() }) {
+                expected = 2 * line.toInt(16)
+                frame = 0
+                buffer.clear()
+            } else if (line.getOrNull(1) == ':') {
+                val data = line.drop(2)
+                if (expected == 0 || line[0].digitToIntOrNull(16) != frame ||
+                    data.isEmpty() || data.length % 2 != 0 || !data.all { it.isHex() }) {
+                    expected = 0
+                    continue
+                }
+                buffer.append(data)
+                frame = (frame + 1) % 16
+                if (buffer.length >= expected) {
+                    emit(buffer.substring(0, expected))
+                    expected = 0
+                }
+            } else {
+                expected = 0
+                emit(line)
             }
+        }
+        return result
     }
 
     /** Preserve all payload lines that answered; no invented numeric decoder. */

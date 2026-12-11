@@ -68,7 +68,36 @@ class Elm327 private constructor(private val socket: BluetoothSocket) : Closeabl
     private var consecutiveTimeouts = 0
 
     /** Sends one command and returns everything up to the '>' prompt ("" on timeout). */
-    suspend fun send(command: String, timeoutMs: Long = 1500): String = lock.withLock {
+    suspend fun send(command: String, timeoutMs: Long = 1500): String =
+        lock.withLock { exchange(command, timeoutMs) }
+
+    var rangerAddressing = false
+        private set
+
+    suspend fun readRanger(fields: List<RangerPid>): Map<RangerPid, RangerSample> = lock.withLock {
+        if (!rangerAddressing || fields.isEmpty()) return@withLock emptyMap()
+        try {
+            if (exchange("ATSH7E1") != "OK") return@withLock emptyMap()
+            buildMap {
+                for (field in fields) {
+                    val reply = exchange("22" + field.did)
+                    field.read(reply, android.os.SystemClock.elapsedRealtime())?.let { put(field, it) }
+                }
+            }
+        } finally {
+            if (exchange("ATSH7DF") != "OK") throw IOException("Could not restore OBD broadcast address")
+        }
+    }
+
+    private var lastVehicleRequest = -125L
+
+    private suspend fun exchange(command: String, timeoutMs: Long = 1500): String {
+        // A vehicle request starts at most every 125 ms. AT commands only configure the adapter.
+        if (!command.startsWith("AT")) {
+            val remaining = 125 - (android.os.SystemClock.elapsedRealtime() - lastVehicleRequest)
+            if (remaining > 0) kotlinx.coroutines.delay(remaining)
+            lastVehicleRequest = android.os.SystemClock.elapsedRealtime()
+        }
         // Discard replies left over from a previous timed-out command.
         while (replies.tryReceive().isSuccess) Unit
 
@@ -82,10 +111,10 @@ class Elm327 private constructor(private val socket: BluetoothSocket) : Closeabl
             if (++consecutiveTimeouts >= MAX_SILENT_COMMANDS) {
                 throw IOException("The adapter stopped responding")
             }
-            return@withLock ""
+            return ""
         }
         consecutiveTimeouts = 0
-        reply.replace("SEARCHING...", "").trim()
+        return reply.replace("SEARCHING...", "").trim()
     }
 
     /** Resets and configures the adapter, then waits for the car. Returns the protocol name. */
@@ -102,6 +131,7 @@ class Elm327 private constructor(private val socket: BluetoothSocket) : Closeabl
         if (ObdParser.dataBytes(reply, 0x00).isEmpty()) throw EcuNotRespondingException()
         // Protocol numbers 6–9 (and A–C on STN chips) are CAN, which formats DTC replies differently.
         val number = send("ATDPN").trim().removePrefix("A").take(1)
+        rangerAddressing = number == "6"
         isCan = number in setOf("6", "7", "8", "9", "A", "B", "C")
         return send("ATDP").removePrefix("AUTO,").trim().ifEmpty { "Unknown protocol" }
     }

@@ -12,7 +12,9 @@ import java.util.Locale
  * not since the last repeated snapshot. No response is an empty cell, never 0.
  */
 object PidCsv {
-    private val metadataColumns = listOf("vin_09_02", "adapter", "protocol", "readings_per_s")
+    private val metadataColumns = listOf("vin_09_02", "adapter", "protocol", "readings_per_s") +
+        com.obddash.obd.RangerPid.entries.flatMap { listOf(it.column, it.rawColumn, it.ageColumn) } +
+        listOf("converter_slip_est_rpm", "turbine_minus_engine_sample_ms")
     val columns: List<String> = Pid.entries.map {
         "pid_01_%02x_%s".format(Locale.US, it.code, it.name.lowercase(Locale.US))
     } + SENSOR_CODES.flatMap { code ->

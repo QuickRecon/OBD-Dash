@@ -9,6 +9,7 @@ val EXTRA_TILE_LABELS = linkedMapOf(
     "ADAPTER" to "Adapter", "PROTOCOL" to "Protocol", "VIN" to "VIN",
     "RATE" to "Readings per second",
 )
+    .apply { com.obddash.obd.RangerPid.entries.forEach { put(it.name, it.label) } }
 val EXTRA_TILE_KEYS = EXTRA_TILE_LABELS.keys.toList()
 fun rawTileKey(code: Int): String = "RAW_%02X".format(Locale.US, code)
 fun rawTileCode(key: String): Int? = key.takeIf { it.matches(Regex("RAW_[0-9A-F]{2}")) }
