@@ -4,14 +4,12 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.DashPathEffect
 import android.graphics.LinearGradient
-import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RadialGradient
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
-import android.graphics.SweepGradient
 import android.graphics.Typeface
 import android.os.Build
 import android.text.Layout
@@ -24,11 +22,7 @@ import com.obddash.R
 import com.obddash.UiState
 import com.obddash.ui.TileData
 import com.obddash.ui.buildTiles
-import com.obddash.ui.tickText
-import kotlin.math.cos
 import kotlin.math.min
-import kotlin.math.roundToInt
-import kotlin.math.sin
 
 /** Draws the dashboard onto the Android Auto surface. Same look as the phone UI. */
 class CarDashRenderer(context: Context) {
@@ -38,10 +32,6 @@ class CarDashRenderer(context: Context) {
         val accent: Int, val accent2: Int, val red: Int, val amber: Int, val text: Int, val muted: Int,
         /** Ambient background glow strengths (accent top-left, accent2 bottom-right). */
         val glowAlpha: Int, val glow2Alpha: Int,
-        /** Gauge face: radial gradient centre → edge, plus an optional rim (0 = none). */
-        val faceInner: Int, val faceOuter: Int, val faceRim: Int,
-        /** Needle tip: halo alpha and core dot colour. */
-        val tipHaloAlpha: Int, val tipCore: Int,
     )
 
     // Night: same palette as ui/Theme.kt
@@ -51,8 +41,6 @@ class CarDashRenderer(context: Context) {
         accent = 0xFF22D3EE.toInt(), accent2 = 0xFF8B5CF6.toInt(), red = 0xFFFB4D6D.toInt(), amber = 0xFFFBBF24.toInt(),
         text = 0xFFF1F5F9.toInt(), muted = 0xFF8A94A6.toInt(),
         glowAlpha = 0x1A, glow2Alpha = 0x17,
-        faceInner = 0xE6171C26.toInt(), faceOuter = 0x0010141B, faceRim = 0,
-        tipHaloAlpha = 0x59, tipCore = 0xFFFFFFFF.toInt(),
     )
 
     // Day: light surfaces with deeper accents so they hold contrast in sunlight.
@@ -62,8 +50,6 @@ class CarDashRenderer(context: Context) {
         accent = 0xFF0891B2.toInt(), accent2 = 0xFF7C3AED.toInt(), red = 0xFFE11D48.toInt(), amber = 0xFFD97706.toInt(),
         text = 0xFF0F172A.toInt(), muted = 0xFF526070.toInt(),
         glowAlpha = 0x14, glow2Alpha = 0x12,
-        faceInner = 0xFFFFFFFF.toInt(), faceOuter = 0xFFE4EAF1.toInt(), faceRim = 0x260F172A,
-        tipHaloAlpha = 0x80, tipCore = 0xFF0F172A.toInt(),
     )
 
     private var p = night
@@ -97,9 +83,29 @@ class CarDashRenderer(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) Typeface.create(base, weight, false)
         else Typeface.create(base, if (weight >= 600) Typeface.BOLD else Typeface.NORMAL)
 
-    private val gradientMatrix = Matrix()
+    private val hits = mutableMapOf<String, RectF>()
+    private var focus: String? = null
+    private var expires = 0L
 
-    private val arc = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    fun tap(x: Float, y: Float, now: Long): Boolean {
+        val key = hits.entries.firstOrNull { it.value.contains(x, y) }?.key ?: return false
+        focus = if (focus == null) key else null
+        expires = now + 15000
+        return true
+    }
+
+    fun expire(now: Long): Boolean {
+        if (focus == null || now < expires) return false
+        focus = null
+        return true
+    }
+
+    fun reset() {
+        hits.clear()
+        focus = null
+    }
+
+
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -110,7 +116,8 @@ class CarDashRenderer(context: Context) {
     private val linePath = Path()
     private val areaPath = Path()
 
-    fun draw(c: Canvas, area: Rect, d: Float, s: UiState, rpm: Float?, speed: Float?, permissionMissing: Boolean) {
+    fun draw(c: Canvas, area: Rect, d: Float, s: UiState, permissionMissing: Boolean) {
+        hits.clear()
         c.drawColor(bg)
         // Ambient glows, same as the phone background.
         val w = c.width.toFloat()
@@ -125,67 +132,34 @@ class CarDashRenderer(context: Context) {
         if (r.width() <= 0 || r.height() <= 0) return
 
         if (s.conn != ConnState.Connected) {
+            focus = null
             drawStatus(c, r, d, s, permissionMissing)
             return
         }
 
-        val gap = 12 * d
-        val minTileH = 92 * d
-        val minTileW = 120 * d
-
-        // The user's tiles (Profile → Android Auto tiles), skipping any the car doesn't report.
-        val all = buildTiles(s, allFields = true)
-        val chosen = s.carTiles.mapNotNull { k -> all.find { it.historyKey == k } }
-
-        val gauges: RectF
-        val tiles: RectF
-        var cols: Int
-        var rows: Int
+        val byKey = buildTiles(s, allFields = true).associateBy { it.historyKey }
+        val chosen = s.carTiles.mapNotNull { byKey[it] }
+        val expanded = chosen.firstOrNull { it.historyKey == focus }
+        if (expanded != null) {
+            hits[expanded.historyKey] = r
+            val scale = minOf(d * 2, r.height() / 125, r.width() / 170)
+            drawTile(c, r, scale, expanded, s.history[expanded.historyKey], expanded = true)
+            return
+        }
+        focus = null
         if (chosen.isEmpty()) {
-            // No tiles: the gauges get the whole screen.
-            gauges = r
-            tiles = RectF()
-            cols = 1
-            rows = 0
-        } else if (r.width() / r.height() >= 1.7f) {
-            // Wide (full screen): gauges left, 2-column tile grid right.
-            val tilesW = r.width() * 0.40f
-            gauges = RectF(r.left, r.top, r.right - tilesW - gap, r.bottom)
-            tiles = RectF(r.right - tilesW, r.top, r.right, r.bottom)
-            cols = 2
-            rows = ((tiles.height() + gap) / (minTileH + gap)).toInt().coerceIn(1, 3)
-        } else {
-            // Squarer (split screen next to media/maps): gauges across the top, tiles below.
-            // Gauges take what's left after reserving at least one row of tiles.
-            val gaugeH = min((r.width() - gap) / 2f, r.height() - minTileH - gap).coerceAtLeast(r.height() * 0.45f)
-            gauges = RectF(r.left, r.top, r.right, r.top + gaugeH)
-            tiles = RectF(r.left, gauges.bottom + gap, r.right, r.bottom)
-            cols = ((tiles.width() + gap) / (minTileW + gap)).toInt().coerceIn(2, 3)
-            rows = ((tiles.height() + gap) / (minTileH + gap)).toInt().coerceIn(1, 6 / cols)
+            text.color = muted
+            text.textSize = 16*d
+            text.textAlign = Paint.Align.CENTER
+            c.drawText("Choose Android Auto tiles in your phone profile", r.centerX(), r.centerY(), text)
+            return
         }
-        // Fewer tiles than slots: drop empty rows (the rest grow taller) and, on a single row, empty columns.
-        if (chosen.isNotEmpty()) {
-            rows = min(rows, (chosen.size + cols - 1) / cols)
-            if (rows == 1) cols = min(cols, chosen.size)
+        val gap = 10*d
+        val cols = (1..minOf(6, chosen.size)).maxBy { n ->
+            val rows = (chosen.size+n-1)/n
+            minOf((r.width()-gap*(n-1))/(n*145), (r.height()-gap*(rows-1))/(rows*92))
         }
-
-        val size = min((gauges.width() - gap) / 2f, gauges.height())
-        val top = gauges.centerY() - size / 2
-        val x1 = gauges.centerX() - (size * 2 + gap) / 2
-        val x2 = x1 + size + gap
-        val imperial = s.imperial
-
-        drawGauge(
-            c, RectF(x1, top, x1 + size, top + size), rpm,
-            min = 0f, max = s.profile.rpmGaugeMax, step = 1000f, label = "Engine", unit = "rpm", divisor = 1000f,
-            redline = s.profile.redlineRpm,
-        )
-        drawGauge(
-            c, RectF(x2, top, x2 + size, top + size), speed?.let { if (imperial) it * 0.621371f else it },
-            min = 0f, max = if (imperial) 160f else 240f, step = if (imperial) 20f else 40f,
-            label = "Speed", unit = if (imperial) "mph" else "km/h", divisor = 1f, redline = null,
-        )
-        if (rows > 0 && tiles.height() > 0) drawTiles(c, tiles, d, s, chosen.take(cols * rows), cols, rows)
+        drawTiles(c, r, d, s, chosen, cols, (chosen.size+cols-1)/cols)
     }
 
     // ------------------------------------------------------------------ status
@@ -239,138 +213,6 @@ class CarDashRenderer(context: Context) {
         c.restore()
     }
 
-    // ------------------------------------------------------------------ gauge
-
-    private fun drawGauge(
-        c: Canvas, box: RectF, value: Float?,
-        min: Float, max: Float, step: Float, label: String, unit: String, divisor: Float, redline: Float?,
-    ) {
-        val dim = box.width()
-        val stroke = dim * 0.055f
-        val radius = dim / 2f - stroke * 1.6f
-        val cx = box.centerX()
-        val cy = box.centerY()
-        val oval = RectF(cx - radius, cy - radius, cx + radius, cy + radius)
-        fun angle(v: Float) = 135f + 270f * ((v.coerceIn(min, max) - min) / (max - min))
-
-        val inRed = redline != null && value != null && value >= redline
-        val startColor = if (inRed) amber else accent
-        val endColor = if (inRed) red else accent2
-
-        // Inner depth disc
-        fill.shader = RadialGradient(cx, cy, radius * 0.95f, p.faceInner, p.faceOuter, Shader.TileMode.CLAMP)
-        c.drawCircle(cx, cy, radius * 0.95f, fill)
-        fill.shader = null
-        if (p.faceRim != 0) {
-            // Same 270° sweep as the dial, leaving the bottom open so it doesn't cut through the label.
-            val rr = radius * 0.95f
-            arc.shader = null
-            arc.alpha = 255
-            arc.color = p.faceRim
-            arc.strokeWidth = dim * 0.004f
-            arc.strokeCap = Paint.Cap.ROUND
-            c.drawArc(RectF(cx - rr, cy - rr, cx + rr, cy + rr), 135f, 270f, false, arc)
-        }
-
-        // Track
-        arc.shader = null
-        arc.alpha = 255
-        arc.strokeWidth = stroke
-        arc.strokeCap = Paint.Cap.ROUND
-        arc.color = track
-        c.drawArc(oval, 135f, 270f, false, arc)
-
-        // Red zone band outside the track
-        if (redline != null) {
-            val r2 = radius + stroke * 1.05f
-            arc.strokeWidth = stroke * 0.22f
-            arc.color = withAlpha(red, 0xD9)
-            val a = angle(redline)
-            c.drawArc(RectF(cx - r2, cy - r2, cx + r2, cy + r2), a, 405f - a, false, arc)
-        }
-
-        // Gradient value arc + glow
-        if (value != null) {
-            val sweep = angle(value) - 135f
-            if (sweep > 0.5f) {
-                val shader = SweepGradient(
-                    cx, cy, intArrayOf(startColor, endColor, endColor, startColor), floatArrayOf(0f, 0.75f, 0.9f, 1f),
-                )
-                gradientMatrix.setRotate(135f, cx, cy)
-                shader.setLocalMatrix(gradientMatrix)
-                arc.color = 0xFFFFFFFF.toInt()
-                arc.shader = shader
-                arc.strokeCap = Paint.Cap.ROUND
-                for ((width, alpha) in listOf(3.4f to 18, 2.0f to 41, 1.0f to 255)) {
-                    arc.strokeWidth = stroke * width
-                    arc.alpha = alpha
-                    c.drawArc(oval, 135f, sweep, false, arc)
-                }
-                arc.shader = null
-                arc.alpha = 255
-
-                // Lit tip
-                val ta = Math.toRadians((135f + sweep).toDouble())
-                val tx = cx + radius * cos(ta).toFloat()
-                val ty = cy + radius * sin(ta).toFloat()
-                fill.color = withAlpha(if (inRed) red else accent2, p.tipHaloAlpha)
-                c.drawCircle(tx, ty, stroke * 1.1f, fill)
-                fill.color = p.tipCore
-                c.drawCircle(tx, ty, stroke * 0.32f, fill)
-            }
-        }
-
-        // Ticks + labels
-        val tickOuter = radius - stroke * 1.25f
-        val majors = ((max - min) / step).roundToInt()
-        text.textAlign = Paint.Align.CENTER
-        text.typeface = bodyMedium
-        text.letterSpacing = 0f
-        for (i in 0..majors * 4) {
-            val v = min + i * step / 4f
-            val major = i % 4 == 0
-            val isRed = redline != null && v >= redline
-            val a = Math.toRadians(angle(v).toDouble())
-            val ca = cos(a).toFloat()
-            val sa = sin(a).toFloat()
-            val len = if (major) stroke * 0.55f else stroke * 0.25f
-            line.shader = null
-            line.color = when {
-                isRed -> withAlpha(red, if (major) 0xE6 else 0x80)
-                major -> muted
-                else -> withAlpha(muted, 0x4D)
-            }
-            line.strokeWidth = if (major) dim * 0.009f else dim * 0.005f
-            c.drawLine(cx + ca * tickOuter, cy + sa * tickOuter, cx + ca * (tickOuter - len), cy + sa * (tickOuter - len), line)
-            // Only the end-point labels: inner labels collide with the big readout.
-            if (major && (i == 0 || i == majors * 4)) {
-                text.textSize = dim * 0.047f
-                text.color = muted
-                val lr = tickOuter - len - dim * 0.06f
-                c.drawText(tickText(v, divisor), cx + ca * lr, cy + sa * lr + text.textSize * 0.35f, text)
-            }
-        }
-
-        // Readout
-        text.typeface = display
-        text.textSize = dim * 0.22f
-        text.color = if (inRed) red else textColor
-        c.drawText(value?.roundToInt()?.toString() ?: "--", cx, cy + dim * 0.05f, text)
-
-        text.typeface = bodyMedium
-        text.textSize = dim * 0.048f
-        text.color = muted
-        text.letterSpacing = 0.12f
-        c.drawText(unit.uppercase(), cx, cy + dim * 0.14f, text)
-
-        text.typeface = display
-        text.textSize = dim * 0.05f
-        text.color = withAlpha(textColor, 0xBF)
-        text.letterSpacing = 0.15f
-        c.drawText(label.uppercase(), cx, cy + radius * 0.86f + dim * 0.02f, text)
-        text.letterSpacing = 0f
-    }
-
     // ------------------------------------------------------------------ tiles
 
     private fun drawTiles(c: Canvas, area: RectF, d: Float, s: UiState, chosen: List<TileData>, cols: Int, rows: Int) {
@@ -382,11 +224,13 @@ class CarDashRenderer(context: Context) {
             val row = i / cols
             val left = area.left + col * (tw + gap)
             val top = area.top + row * (th + gap)
-            drawTile(c, RectF(left, top, left + tw, top + th), d, t, s.history[t.historyKey])
+            val bounds = RectF(left, top, left + tw, top + th)
+            hits[t.historyKey] = bounds
+            drawTile(c, bounds, minOf(d, tw / 108, th / 78), t, s.history[t.historyKey])
         }
     }
 
-    private fun drawTile(c: Canvas, r: RectF, d: Float, t: TileData, history: FloatArray?) {
+    private fun drawTile(c: Canvas, r: RectF, d: Float, t: TileData, history: FloatArray?, expanded: Boolean = false) {
         // Glass card: lifted gradient + hairline border (amber-tinted when warning)
         val corner = 16 * d
         fill.shader = LinearGradient(0f, r.top, 0f, r.bottom, surfaceHigh, surface, Shader.TileMode.CLAMP)
@@ -418,7 +262,13 @@ class CarDashRenderer(context: Context) {
         text.textSize = 10 * d
         text.letterSpacing = 0.12f
         text.color = muted
-        c.drawText(ellipsize(t.label.uppercase(), r.width() - px * 2 - 10 * d), r.left + px + 10 * d, labelY, text)
+        val label = when (t.historyKey) {
+            "OIL_TEMP" -> "Engine oil"
+            "SUMP" -> "Transmission sump"
+            "DESIRED_SLIP" -> "Desired slip"
+            else -> t.label
+        }
+        c.drawText(ellipsize(label.uppercase(), r.width() - px * 2 - 10 * d), r.left + px + 10 * d, labelY, text)
         text.letterSpacing = 0f
 
         val valueSize = min(24 * d, r.height() * 0.3f)
@@ -440,7 +290,15 @@ class CarDashRenderer(context: Context) {
         text.color = muted
         c.drawText(t.unit, r.left + px + vw + 5 * d, valueY, text)
 
-        val spark = RectF(r.left + px, valueY + 6 * d, r.right - px, r.bottom - 8 * d)
+        val showTime = expanded && history != null
+        val spark = RectF(r.left + px, valueY + 6 * d, r.right - px, r.bottom - (if (showTime) 22 else 8) * d)
+        if (showTime) {
+            text.textSize = 9 * d
+            c.drawText("60 s ago", spark.left, r.bottom - 7 * d, text)
+            text.textAlign = Paint.Align.RIGHT
+            c.drawText("Now", spark.right, r.bottom - 7 * d, text)
+            text.textAlign = Paint.Align.LEFT
+        }
         if (spark.height() > 8 * d) {
             drawSparkline(c, spark, history, t.minSpan, if (t.warn) amber else accent, d)
         }

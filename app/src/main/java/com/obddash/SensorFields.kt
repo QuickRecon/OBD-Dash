@@ -10,8 +10,9 @@ val EXTRA_TILE_LABELS = linkedMapOf(
     "RATE" to "Readings per second",
 )
     .apply { com.obddash.obd.RangerPid.entries.forEach { put(it.name, it.label) } }
+    .apply { com.obddash.obd.Temperatures.probes.forEach { put(it.column, it.label) } }
 val EXTRA_TILE_KEYS = EXTRA_TILE_LABELS.keys.toList()
 fun rawTileKey(code: Int): String = "RAW_%02X".format(Locale.US, code)
 fun rawTileCode(key: String): Int? = key.takeIf { it.matches(Regex("RAW_[0-9A-F]{2}")) }
     ?.removePrefix("RAW_")?.toIntOrNull(16)?.takeIf { it in SENSOR_CODES }
-fun tilePidCode(key: String): Int? = Pid.entries.firstOrNull { it.name == key }?.code ?: rawTileCode(key)
+fun tilePidCode(key: String): Int? = Pid.entries.firstOrNull { it.name == key }?.code ?: com.obddash.obd.Temperatures.probes.firstOrNull { it.column == key }?.pid ?: rawTileCode(key)

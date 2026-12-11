@@ -13,8 +13,12 @@ import java.util.Locale
  */
 object PidCsv {
     private val metadataColumns = listOf("vin_09_02", "adapter", "protocol", "readings_per_s") +
-        com.obddash.obd.RangerPid.entries.flatMap { listOf(it.column, it.rawColumn, it.ageColumn) } +
-        listOf("converter_slip_est_rpm", "turbine_minus_engine_sample_ms")
+        com.obddash.obd.RangerPid.entries.filterNot { it == com.obddash.obd.RangerPid.DESIRED_SLIP }.flatMap { listOf(it.column, it.rawColumn, it.ageColumn) } +
+        listOf("converter_slip_est_rpm", "turbine_minus_engine_sample_ms") +
+        com.obddash.obd.RangerPid.DESIRED_SLIP.let { listOf(it.column, it.rawColumn, it.ageColumn) } +
+        listOf("raw_7e0_22_1e35", "age_7e0_22_1e35_ms",
+            "instant_fuel_lph", "instant_fuel_l_per_100km", "instant_fuel_source") +
+        com.obddash.obd.Temperatures.probes.map { it.column }
     val columns: List<String> = Pid.entries.map {
         "pid_01_%02x_%s".format(Locale.US, it.code, it.name.lowercase(Locale.US))
     } + SENSOR_CODES.flatMap { code ->

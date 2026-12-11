@@ -128,6 +128,12 @@ fun TripsScreen(s: UiState, logFile: (Long) -> File, onShare: (Trip) -> Unit, on
                     )
                 }
             }
+            item(key = "nextcloud-upload") {
+                NextcloudTrips(
+                    files = { s.trips.filter { it.id != s.recordingTripId }.map { logFile(it.id) } },
+                    hasTrips = s.trips.any { it.id != s.recordingTripId },
+                )
+            }
             if (s.recordingTripId != null && s.trips.none { it.id == s.recordingTripId }) {
                 item(key = "recording") {
                     Box(itemModifier) {

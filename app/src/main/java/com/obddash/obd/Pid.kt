@@ -42,7 +42,7 @@ enum class Pid(
     FUEL_RAIL_ABS(0x59, "Fuel rail pressure (absolute)", "kPa", 0f, 655350f, 2, 0, { (it[0] * 256 + it[1]) * 10f }),
     ETHANOL(0x52, "Ethanol fuel", "%", 0f, 100f, 1, 0, { it[0] * 100f / 255f }),
     INJECTION_TIMING(0x5D, "Fuel injection timing", "°", -210f, 302f, 2, 1, { (it[0] * 256 + it[1]) / 128f - 210f }),
-    FUEL_RATE(0x5E, "Engine fuel rate", "L/h", 0f, 3277f, 2, 2, { (it[0] * 256 + it[1]) / 20f }),
+    FUEL_RATE(0x5E, "Engine fuel rate", "L/h", 0f, 3277f, 2, 2, { (it[0] * 256 + it[1]) / 20f }, fast = true),
     COMMANDED_LAMBDA(0x44, "Commanded air-fuel ratio", "λ", 0f, 2f, 2, 3, { (it[0] * 256 + it[1]) * 2f / 65536f }),
 
     // --- Oxygen sensors ----------------------------------------------------------

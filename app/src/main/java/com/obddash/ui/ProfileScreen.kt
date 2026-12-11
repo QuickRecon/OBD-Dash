@@ -229,9 +229,8 @@ fun ProfileScreen(
             }
             CarTilesPicker(s, onCarTiles)
             Text(
-                "Pick up to $MAX_CAR_TILES tiles for the car screen, shown beside the RPM and speed gauges in this order. " +
-                    "Tap a tile to add or remove it; use the arrow to move it up. Smaller car screens show only the first few. " +
-                    "With no tiles, the gauges fill the screen.",
+                "Choose up to $MAX_CAR_TILES plots and use the arrows to order them. " +
+                    "On the car screen, tap a plot to expand it for 15 seconds. Tap again to return.",
                 color = DashColors.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 4.dp),
             )
 

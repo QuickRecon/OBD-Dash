@@ -74,14 +74,23 @@ class Elm327 private constructor(private val socket: BluetoothSocket) : Closeabl
     var rangerAddressing = false
         private set
 
+    private var slipHeader = "7E1"
+
     suspend fun readRanger(fields: List<RangerPid>): Map<RangerPid, RangerSample> = lock.withLock {
         if (!rangerAddressing || fields.isEmpty()) return@withLock emptyMap()
         try {
             if (exchange("ATSH7E1") != "OK") return@withLock emptyMap()
             buildMap {
-                for (field in fields) {
+                for (field in fields.filterNot { it == RangerPid.DESIRED_SLIP && slipHeader == "7E0" }) {
                     val reply = exchange("22" + field.did)
                     field.read(reply, android.os.SystemClock.elapsedRealtime())?.let { put(field, it) }
+                }
+                val desired = RangerPid.DESIRED_SLIP
+                if (desired in fields && desired !in keys && exchange("ATSH7E0") == "OK") {
+                    val reply = exchange("22" + desired.did)
+                    val sample = desired.read(reply, android.os.SystemClock.elapsedRealtime())
+                    slipHeader = if (sample == null) "7E1" else "7E0"
+                    if (sample != null) put(desired, sample.copy(header = "7E0"))
                 }
             }
         } finally {

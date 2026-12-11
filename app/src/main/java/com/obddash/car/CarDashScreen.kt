@@ -26,7 +26,6 @@ import com.obddash.CarTheme
 import com.obddash.ConnState
 import com.obddash.ObdApp
 import com.obddash.UiState
-import com.obddash.obd.Pid
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -34,7 +33,7 @@ import kotlinx.coroutines.launch
 
 /**
  * The Android Auto dashboard. Uses the navigation template so the app can draw
- * the gauges itself on the car's surface; the action strip holds the buttons.
+ * the plots itself on the car's surface; the action strip holds the buttons.
  */
 class CarDashScreen(carContext: CarContext) : Screen(carContext), SurfaceCallback {
 
@@ -46,10 +45,6 @@ class CarDashScreen(carContext: CarContext) : Screen(carContext), SurfaceCallbac
     private var visibleArea: Rect? = null
     private var density = 1f
     private var permissionOk = hasPermission()
-
-    // Values eased toward the latest reading each frame so the needles glide.
-    private var shownRpm: Float? = null
-    private var shownSpeed: Float? = null
 
     init {
         lifecycle.addObserver(object : DefaultLifecycleObserver {
@@ -63,13 +58,12 @@ class CarDashScreen(carContext: CarContext) : Screen(carContext), SurfaceCallbac
             }
         })
 
-        // Up to ~30 fps while the screen is visible, but frames are only drawn when the data
-        // changed or a needle is still easing (see renderFrame), to keep CPU use low.
+        // Redraw on data, size, theme or temporary focus changes.
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 while (true) {
                     renderFrame()
-                    delay(33)
+                    delay(65)
                 }
             }
         }
@@ -123,7 +117,11 @@ class CarDashScreen(carContext: CarContext) : Screen(carContext), SurfaceCallbac
                 .setOnClickListener { controller.cycleCarTheme() }
                 .build()
         )
-        return NavigationTemplate.Builder().setActionStrip(strip.build()).build()
+        val template = NavigationTemplate.Builder().setActionStrip(strip.build())
+        if (s.conn == ConnState.Connected && carContext.carAppApiLevel >= 5) {
+            template.setMapActionStrip(ActionStrip.Builder().addAction(Action.PAN).build())
+        }
+        return template.build()
     }
 
     private fun onConnectClicked() {
@@ -159,10 +157,12 @@ class CarDashScreen(carContext: CarContext) : Screen(carContext), SurfaceCallbac
     }
 
     override fun onSurfaceDestroyed(surfaceContainer: SurfaceContainer) {
+        renderer.reset()
+        visibleArea = null
         surface = null
     }
 
-    /** Last state actually drawn; identical state + settled needles = nothing to redraw. */
+    /** Last state actually drawn; unchanged state can reuse the last frame. */
     private var lastDrawn: UiState? = null
     private var dirty = true
     private var lastDark: Boolean? = null
@@ -187,12 +187,7 @@ class CarDashScreen(carContext: CarContext) : Screen(carContext), SurfaceCallbac
             renderer.setDark(dark)
             dirty = true
         }
-        val prevRpm = shownRpm
-        val prevSpeed = shownSpeed
-        shownRpm = ease(shownRpm, s.values[Pid.RPM])
-        shownSpeed = ease(shownSpeed, s.values[Pid.SPEED])
-        val animating = shownRpm != prevRpm || shownSpeed != prevSpeed
-        if (!dirty && !animating && s === lastDrawn) return
+        if (!renderer.expire(android.os.SystemClock.elapsedRealtime()) && !dirty && s === lastDrawn) return
         lastDrawn = s
         dirty = false
 
@@ -206,17 +201,14 @@ class CarDashScreen(carContext: CarContext) : Screen(carContext), SurfaceCallbac
         } ?: return
         try {
             val area = visibleArea?.takeIf { !it.isEmpty } ?: surfaceRect
-            renderer.draw(canvas, area, density, s, shownRpm, shownSpeed, permissionMissing = !permissionOk)
+            renderer.draw(canvas, area, density, s, permissionMissing = !permissionOk)
         } finally {
             runCatching { sfc.unlockCanvasAndPost(canvas) }
         }
     }
 
-    private fun ease(current: Float?, target: Float?): Float? = when {
-        target == null -> null
-        current == null -> target
-        kotlin.math.abs(target - current) < 0.5f -> target // settle, so the redraw loop can idle
-        else -> current + (target - current) * 0.25f
+    override fun onClick(x: Float, y: Float) {
+        if (renderer.tap(x, y, android.os.SystemClock.elapsedRealtime())) dirty = true
     }
 
     /** What the action strip shows; the template is rebuilt only when this changes. */

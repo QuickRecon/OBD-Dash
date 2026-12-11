@@ -56,12 +56,13 @@ const val FUEL_INSTANT_KEY = "FUEL_INSTANT"
 /** Tiles computed from the MAF fuel estimate, so they need a MAF sensor. */
 val MAF_TILE_KEYS = setOf(FUEL_AVG_KEY, FUEL_INSTANT_KEY)
 
-/** Most tiles the Android Auto screen can fit (2 × 3 full screen, 3 × 2 split screen). */
-const val MAX_CAR_TILES = 6
+/** Maximum user-selected plots in the responsive car grid. */
+const val MAX_CAR_TILES = 12
 
 /** Tiles the car screen shows until the user picks their own, in display order. */
 val DEFAULT_CAR_TILES = listOf(
-    VOLTAGE_KEY, Pid.COOLANT.name, Pid.THROTTLE.name, Pid.LOAD.name, Pid.INTAKE_TEMP.name, Pid.FUEL_LEVEL.name,
+    Pid.RPM.name, Pid.SPEED.name, RangerPid.SUMP.name, RangerPid.SLIP.name, RangerPid.DESIRED_SLIP.name,
+    RangerPid.GEAR.name, Pid.COOLANT.name, FUEL_INSTANT_KEY, VOLTAGE_KEY, Pid.LOAD.name,
 )
 
 /** All numeric PIDs, raw PIDs, adapter fields and computed readings are selectable. */
@@ -103,6 +104,8 @@ data class UiState(
     val rawValues: Map<Int, String> = emptyMap(),
     /** Monotonic timestamp of each successful PID response. */
     val sampledAt: Map<Int, Long> = emptyMap(),
+    val instant: InstantFuel = InstantFuel(null, null, null),
+    val temperatures: Map<com.obddash.obd.TempProbe, Float> = emptyMap(),
     val transmission: Map<RangerPid, RangerSample> = emptyMap(),
     val adapterVersion: String? = null,
     val voltage: Float? = null,
@@ -133,11 +136,11 @@ data class UiState(
         get() = tripFuelLiters?.takeIf { tripDistanceKm >= 0.5 }?.let { 100 * it / tripDistanceKm }
 
     val instantLitersPer100Km: Double?
-        get() {
-            val speed = values[Pid.SPEED]?.takeIf { it >= 1f } ?: return null
-            val maf = values[Pid.MAF] ?: return null
-            return 100 * (maf * 3600.0 / profile.fuel.afr / profile.fuel.densityGPerL) / speed
-        }
+        get() = instant.per100
+
+    val instantDisplay: Double? get() = if (instant.idle) {
+        instant.lph?.let { if (imperial) it * 0.264172 else it }
+    } else economyDisplay(instant.per100)
 
     fun economyDisplay(value: Double?): Double? =
         if (imperial) value?.takeIf { it > 0 }?.let { 235.215 / it } else value
@@ -163,7 +166,9 @@ class ObdController(app: Application) {
             carTheme = prefs.getString(KEY_CAR_THEME, null)
                 ?.let { name -> CarTheme.entries.firstOrNull { it.name == name } } ?: CarTheme.AUTO,
             carTiles = prefs.getString(KEY_CAR_TILES, null)
-                ?.let { saved -> cleanCarTiles(saved.split(',')) } ?: DEFAULT_CAR_TILES,
+                ?.let { saved -> cleanCarTiles(saved.split(',')) }
+                ?: prefs.getString("car_tiles", null)?.let { cleanCarTiles(it.split(',') + listOf("RPM", "SPEED")) }
+                ?: DEFAULT_CAR_TILES,
             lastAddress = prefs.getString(KEY_LAST, null),
             bluetoothAvailable = adapter != null,
             trips = tripStore.load(),
@@ -326,7 +331,7 @@ class ObdController(app: Application) {
                     message = if (reconnecting) "Connection lost. Reconnecting ($reconnectAttempt/$MAX_RECONNECTS)…"
                     else "Connecting to $name…",
                     deviceName = name,
-                    demo = false, transmission = emptyMap(), values = emptyMap(), voltage = null, protocol = null,
+                    demo = false, temperatures = emptyMap(), instant = InstantFuel(null, null, null), transmission = emptyMap(), values = emptyMap(), voltage = null, protocol = null,
                     codes = if (reconnecting) it.codes else CodesState(),
                     rawValues = emptyMap(), sampledAt = emptyMap(), rawSupported = emptyList(), adapterVersion = null,
                     carVin = if (reconnecting) it.carVin else null,
@@ -371,7 +376,7 @@ class ObdController(app: Application) {
                     reconnectAttempt++
                     _state.update {
                         it.copy(
-                            conn = ConnState.Connecting, transmission = emptyMap(), values = emptyMap(),
+                            conn = ConnState.Connecting, temperatures = emptyMap(), instant = InstantFuel(null, null, null), transmission = emptyMap(), values = emptyMap(),
                             message = "Connection lost. Reconnecting ($reconnectAttempt/$MAX_RECONNECTS)…",
                         )
                     }
@@ -382,7 +387,7 @@ class ObdController(app: Application) {
                     historyJob?.cancel()
                     historyJob = null
                     finishTrip()
-                    _state.update { it.copy(conn = ConnState.Error, message = friendlyError(t), transmission = emptyMap(), values = emptyMap()) }
+                    _state.update { it.copy(conn = ConnState.Error, message = friendlyError(t), temperatures = emptyMap(), instant = InstantFuel(null, null, null), transmission = emptyMap(), values = emptyMap()) }
                 }
             }
         }
@@ -442,7 +447,7 @@ class ObdController(app: Application) {
                 raw.clear()
                 sampledAt.clear()
                 transmission.clear()
-                _state.update { it.copy(values = emptyMap(), transmission = emptyMap(), rawValues = emptyMap(),
+                _state.update { it.copy(values = emptyMap(), temperatures = emptyMap(), instant = InstantFuel(null, null, null), transmission = emptyMap(), rawValues = emptyMap(),
                     sampledAt = emptyMap(), readingsPerSec = 0f) }
                 delay(min(quietCycles, 5) * 1000L)
                 continue
@@ -482,7 +487,7 @@ class ObdController(app: Application) {
         demoCodesCleared = false
         _state.update {
             it.copy(
-                conn = ConnState.Connected, demo = true, transmission = emptyMap(), deviceName = "Demo", message = null,
+                conn = ConnState.Connected, demo = true, temperatures = emptyMap(), instant = InstantFuel(null, null, null), transmission = emptyMap(), deviceName = "Demo", message = null,
                 protocol = "Simulated data", voltage = 14.1f, codes = CodesState(),
                 supported = Pid.entries.filter { p -> p.dashboard }.toSet() + DEMO_EXTRAS,
                 rawSupported = DEMO_RAW.keys.sorted(), rawValues = DEMO_RAW, adapterVersion = "Demo adapter",
@@ -542,6 +547,8 @@ class ObdController(app: Application) {
     private fun publish(values: Map<Pid, Float>, voltage: Float?, rate: Float, raw: Map<Int, String>,
                         sampledAt: Map<Int, Long> = (raw.keys + values.keys.map { it.code }).associateWith { SystemClock.elapsedRealtime() },
                         transmission: Map<RangerPid, RangerSample> = emptyMap()) {
+        val instant = InstantFuel.sample(values, sampledAt, SystemClock.elapsedRealtime(), _state.value.profile.fuel)
+        val temperatures = com.obddash.obd.Temperatures.decode(raw)
         val r = recorder
         var trips: List<Trip>? = null
         if (r != null) {
@@ -551,6 +558,10 @@ class ObdController(app: Application) {
                 "protocol" to state.protocol.orEmpty(), "readings_per_s" to rate.toString(),
             ) + buildMap {
                 val snapshot = SystemClock.elapsedRealtime()
+                instant.lph?.let { put("instant_fuel_lph", it.toString()) }
+                instant.per100?.let { put("instant_fuel_l_per_100km", it.toString()) }
+                instant.source?.let { put("instant_fuel_source", it) }
+                for ((probe, value) in temperatures) put(probe.column, value.toString())
                 val turbine = transmission[RangerPid.TURBINE]
                 val engineAt = sampledAt[Pid.RPM.code]
                 val rpm = values[Pid.RPM]
@@ -563,8 +574,8 @@ class ObdController(app: Application) {
                 }
                 for ((field, sample) in transmission) {
                     put(field.column, sample.value.toString())
-                    put(field.rawColumn, sample.raw)
-                    put(field.ageColumn, (snapshot - sample.at).toString())
+                    put(field.rawColumn.replace("7e1", sample.header.lowercase()), sample.raw)
+                    put(field.ageColumn.replace("7e1", sample.header.lowercase()), (snapshot - sample.at).toString())
                 }
             })
             val now = SystemClock.elapsedRealtime()
@@ -575,7 +586,7 @@ class ObdController(app: Application) {
         }
         _state.update {
             it.copy(
-                transmission = transmission, values = values, voltage = voltage, readingsPerSec = rate, rawValues = raw, sampledAt = sampledAt,
+                temperatures = temperatures, instant = instant, transmission = transmission, values = values, voltage = voltage, readingsPerSec = rate, rawValues = raw, sampledAt = sampledAt,
                 tripDistanceKm = r?.distanceKm ?: 0.0, tripFuelLiters = r?.fuelLiters, trips = trips ?: it.trips,
             )
         }
@@ -585,7 +596,7 @@ class ObdController(app: Application) {
         stopSession()
         _state.update {
             it.copy(
-                conn = ConnState.Idle, message = null, demo = false, transmission = emptyMap(), values = emptyMap(), voltage = null,
+                conn = ConnState.Idle, message = null, demo = false, temperatures = emptyMap(), instant = InstantFuel(null, null, null), transmission = emptyMap(), values = emptyMap(), voltage = null,
                 protocol = null, history = emptyMap(), rawValues = emptyMap(), rawSupported = emptyList(),
                 adapterVersion = null, carVin = null, vinReading = false,
             )
@@ -603,14 +614,19 @@ class ObdController(app: Application) {
         history.clear()
         _state.update { it.copy(history = emptyMap()) }
         historyJob = scope.launch {
+            var fuelUnit: Pair<Boolean, Boolean>? = null
             while (isActive) {
                 delay(HISTORY_STEP_MS)
                 val s = _state.value
                 for (pid in s.supported) pushSample(pid.name, s.values[pid])
+                for ((probe, temperature) in s.temperatures) pushSample(probe.column, temperature)
                 for ((field, sample) in s.transmission) pushSample(field.name, sample.value)
                 pushSample(VOLTAGE_KEY, s.voltage)
                 pushSample(FUEL_AVG_KEY, s.economyDisplay(s.tripLitersPer100Km)?.toFloat())
-                pushSample(FUEL_INSTANT_KEY, s.economyDisplay(s.instantLitersPer100Km)?.toFloat())
+                val unit = s.instant.idle to s.imperial
+                if (unit != fuelUnit) history.remove(FUEL_INSTANT_KEY)
+                fuelUnit = unit
+                pushSample(FUEL_INSTANT_KEY, s.instantDisplay?.toFloat())
                 val snapshot = history.mapValues { (_, q) -> q.toFloatArray() }
                 _state.update { it.copy(history = snapshot) }
             }
@@ -812,7 +828,7 @@ class ObdController(app: Application) {
         const val KEY_IMPERIAL = "imperial"
         const val KEY_CAR_THEME = "car_theme"
         const val KEY_APP_THEME = "app_theme"
-        const val KEY_CAR_TILES = "car_tiles"
+        const val KEY_CAR_TILES = "car_plot_tiles"
         const val KEY_LAST = "last_device"
         const val AUTOSAVE_MS = 30_000L
 
