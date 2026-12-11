@@ -1,6 +1,6 @@
 # Local Extended build
 
-This checkout builds **OBD Dash Extended** (`com.obddash.extended`, version 1.10-extended).
+This checkout builds **OBD Dash Extended** (`com.obddash.extended`, version 1.11-extended).
 It can coexist with the original signed upstream app. It logs all detected standard
 Mode 01 readings (decoded values plus raw payloads and sample ages) to the trip CSV,
 and offers every decoded/detected raw field as an Android Auto tile. Original CSV
@@ -17,6 +17,15 @@ Projection ending
 finishes the current recording and stops Bluetooth retries. You can connect manually
 while using the phone screen. Turn the setting off to keep recording phone-only
 drives with the screen locked.
+
+**Codes → Ranger fault reports** saves a dated text report on the first eligible
+Ranger connection after updating. Tap **Scan PCM and TCM** to repeat. Open a
+dated entry to read it offline or share the file. The scan requests stored,
+pending, permanent and module-specific DTC records, UDS snapshots and supported
+Mode 02 freeze-frame fields. Each report includes raw responses and distinguishes
+unavailable data from an explicit empty list. Interrupted scans retain the
+responses already written. Vehicle-specific snapshot fields may require later
+decoding.
 
 The original upstream documentation follows.
 

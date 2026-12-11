@@ -101,6 +101,23 @@ class Elm327 private constructor(private val socket: BluetoothSocket) : Closeabl
         }
     }
 
+    internal suspend fun faultRequest(address: String, command: String): String = lock.withLock {
+        require(rangerAddressing && address in setOf("7E0", "7E1"))
+        require(command in setOf("03", "07", "0A", "1902AF", "1903") ||
+            command.matches(Regex("1904[0-9A-F]{8}|02[0-9A-F]{4}")))
+        try {
+            if (exchange("ATSH$address") != "OK") throw IOException("Adapter refused module $address")
+            exchange(command, 3500)
+        } finally {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                if (runCatching { exchange("ATSH7DF") }.getOrNull() != "OK") {
+                    close()
+                    throw IOException("Lost OBD addressing; reconnect required")
+                }
+            }
+        }
+    }
+
     private var lastVehicleRequest = -125L
 
     private suspend fun exchange(command: String, timeoutMs: Long = 1500): String {

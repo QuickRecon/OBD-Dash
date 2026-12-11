@@ -50,7 +50,8 @@ import com.obddash.obd.Monitor
 import com.obddash.obd.Readiness
 
 @Composable
-fun CodesScreen(s: UiState, onRead: () -> Unit, onClear: () -> Unit) {
+fun CodesScreen(s: UiState, onRead: () -> Unit, onClear: () -> Unit, onScan: () -> Unit) {
+    var report by remember { mutableStateOf<java.io.File?>(null) }
     val c = s.codes
     val connected = s.conn == ConnState.Connected
     var confirmClear by remember { mutableStateOf(false) }
@@ -65,6 +66,17 @@ fun CodesScreen(s: UiState, onRead: () -> Unit, onClear: () -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Column(Modifier.widthIn(max = 640.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            DashCard {
+                Text("Ranger fault reports", fontWeight = FontWeight.SemiBold)
+                Text("The first Ranger connection after this update runs one read-only scan. Later scans are manual.")
+                TextButton(enabled = connected && !s.demo && !c.loading && !s.scanningFaults, onClick = onScan) {
+                    Text("Scan PCM and TCM")
+                }
+                if (s.faultScanNote.isNotBlank()) Text(s.faultScanNote)
+                s.faultReports.forEach { file ->
+                    TextButton(onClick = { report = file }) { Text(file.name.substringBeforeLast("-").removePrefix("Ranger_")) }
+                }
+            }
             if (!connected) {
                 DashCard {
                     Text("Trouble codes", fontWeight = FontWeight.SemiBold)
@@ -75,7 +87,7 @@ fun CodesScreen(s: UiState, onRead: () -> Unit, onClear: () -> Unit) {
                 }
             } else {
                 StatusCard(
-                    milOn = c.milOn, storedCount = c.storedCount, read = c.read, loading = c.loading,
+                    milOn = c.milOn, storedCount = c.storedCount, read = c.read, loading = c.loading || s.scanningFaults,
                     onRead = onRead, onClear = { confirmClear = true },
                 )
 
@@ -110,6 +122,29 @@ fun CodesScreen(s: UiState, onRead: () -> Unit, onClear: () -> Unit) {
                 style = MaterialTheme.typography.bodySmall,
             )
         }
+    }
+
+    report?.let { file ->
+        val context = androidx.compose.ui.platform.LocalContext.current
+        val body by androidx.compose.runtime.produceState("Loading…", file) {
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { file.readText() }.getOrElse { "Could not open report: ${it.localizedMessage}" }
+            }
+        }
+        AlertDialog(onDismissRequest = { report = null }, title = { Text("Fault report") },
+            text = { androidx.compose.foundation.text.selection.SelectionContainer {
+                Text(body, Modifier.verticalScroll(rememberScrollState()), style = MaterialTheme.typography.bodySmall)
+            } },
+            dismissButton = { TextButton(onClick = {
+                val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+                val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                    addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                context.startActivity(android.content.Intent.createChooser(send, "Share fault report"))
+            }) { Text("Share") } },
+            confirmButton = { TextButton(onClick = { report = null }) { Text("Close") } })
     }
 
     if (confirmClear) {

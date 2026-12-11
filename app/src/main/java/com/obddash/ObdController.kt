@@ -92,6 +92,9 @@ enum class CarTheme(val label: String) { AUTO("Auto"), DAY("Day"), NIGHT("Night"
 enum class AppTheme(val label: String) { SYSTEM("System"), LIGHT("Light"), DARK("Dark") }
 
 data class UiState(
+    val scanningFaults: Boolean = false,
+    val faultScanNote: String = "",
+    val faultReports: List<File> = emptyList(),
     val conn: ConnState = ConnState.Idle,
     val message: String? = null,
     val deviceName: String? = null,
@@ -156,6 +159,8 @@ class ObdController(app: Application) {
 
     private val prefs = app.getSharedPreferences("obddash", Context.MODE_PRIVATE)
     private val adapter = app.getSystemService(BluetoothManager::class.java)?.adapter
+    private val reportsDir = File(app.filesDir, "fault-reports")
+    private fun reports() = reportsDir.listFiles().orEmpty().filter { it.extension == "txt" }.sortedByDescending { it.name }
     private val tripStore = TripStore(File(app.filesDir, "trips"))
     private val profileStore = ProfileStore(prefs)
     private val location = LocationTracker(app)
@@ -172,6 +177,7 @@ class ObdController(app: Application) {
                 ?: prefs.getString("car_tiles", null)?.let { cleanCarTiles(it.split(',') + listOf("RPM", "SPEED")) }
                 ?: DEFAULT_CAR_TILES,
             suspendOutsideAuto = prefs.getBoolean(KEY_SUSPEND, true),
+            faultReports = reports(),
             lastAddress = prefs.getString(KEY_LAST, null),
             bluetoothAvailable = adapter != null,
             trips = tripStore.load(),
@@ -181,6 +187,7 @@ class ObdController(app: Application) {
     val state: StateFlow<UiState> = _state.asStateFlow()
 
     private var session: Job? = null
+    private var faultJob: Job? = null
     private var codesJob: Job? = null
     private var elm: Elm327? = null
     private var recorder: TripRecorder? = null
@@ -412,12 +419,14 @@ class ObdController(app: Application) {
                 if (historyJob == null) startHistory()
                 // VIN in parallel with polling; the adapter mutex interleaves the requests.
                 if (_state.value.carVin == null) launch { readVin(e, autofill = true) }
+                if (e.rangerAddressing && prefs.getBoolean("fault_scan_next_drive", true)) scanFaults()
                 pollLoop(e, pids, rawCodes)
             } catch (c: CancellationException) {
                 throw c
             } catch (t: Throwable) {
                 elm?.close()
                 elm = null
+                faultJob?.cancel()
                 val wasRecovering = reconnectAttempt > 0
                 val startingDrive = policy.projected && policy.restricted && !policy.manual
                 if ((reachedConnected || wasRecovering || startingDrive) && t !is SecurityException && reconnectAttempt < MAX_RECONNECTS) {
@@ -691,6 +700,7 @@ class ObdController(app: Application) {
     }
 
     private fun stopSession() {
+        faultJob?.cancel()
         historyJob?.cancel()
         historyJob = null
         codesJob?.cancel()
@@ -786,9 +796,50 @@ class ObdController(app: Application) {
 
     // ---------------------------------------------------------------- trouble codes
 
+    fun scanFaults() {
+        val e = elm ?: return
+        val s = state.value
+        if (s.demo || s.conn != ConnState.Connected || s.scanningFaults || s.codes.loading) return
+        if (!e.rangerAddressing) {
+            _state.update { it.copy(faultScanNote = "This scan requires Ranger 11-bit CAN at 500 kbit/s.") }
+            return
+        }
+        _state.update { it.copy(scanningFaults = true, faultScanNote = "Reading PCM and TCM…") }
+        faultJob = scope.launch {
+            var note = "Scan interrupted. Any replies already saved are in the dated report."
+            try {
+                withContext(Dispatchers.IO) {
+                    reportsDir.mkdirs()
+                    val now = java.time.ZonedDateTime.now()
+                    val stamp = now.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss.SSS"))
+                    val file = File.createTempFile("Ranger_$stamp-", ".txt", reportsDir)
+                    file.bufferedWriter().use { writer ->
+                        fun line(value: String) { writer.appendLine(value); writer.flush() }
+                        line("Ranger powertrain diagnostic report · $now")
+                        line("Protocol: ${s.protocol}. Trip: ${s.recordingTripId ?: "unknown"}.")
+                        line("Partial report unless the final completion line is present.")
+                        com.obddash.obd.FaultScan({ address, command ->
+                            delay(150) // leave time for ordinary telemetry between diagnostic reads
+                            e.faultRequest(address, command)
+                        }, ::line).run()
+                        line("Scan finished. Unavailable sections are identified above.")
+                    }
+                }
+                prefs.edit().putBoolean("fault_scan_next_drive", false).apply()
+                note = "Dated fault report saved."
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                note = "Scan interrupted: ${failure.localizedMessage}"
+            } finally {
+                _state.update { it.copy(scanningFaults = false, faultScanNote = note, faultReports = reports()) }
+            }
+        }
+    }
+
     fun readCodes() {
         val s = _state.value
-        if (s.conn != ConnState.Connected || s.codes.loading) return
+        if (s.conn != ConnState.Connected || s.codes.loading || s.scanningFaults) return
         if (s.demo) {
             _state.update { it.copy(codes = demoCodes()) }
             return
@@ -809,7 +860,7 @@ class ObdController(app: Application) {
 
     fun clearCodes() {
         val s = _state.value
-        if (s.conn != ConnState.Connected || s.codes.loading) return
+        if (s.conn != ConnState.Connected || s.codes.loading || s.scanningFaults) return
         if (s.demo) {
             demoCodesCleared = true
             _state.update { it.copy(codes = demoCodes().copy(info = "Codes cleared.")) }

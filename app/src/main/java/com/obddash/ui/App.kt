@@ -241,7 +241,7 @@ fun App(vm: ObdController = (LocalContext.current.applicationContext as ObdApp).
                                 )
                             }
                             Tab.Sensors -> SensorsScreen(s)
-                            Tab.Codes -> CodesScreen(s, onRead = vm::readCodes, onClear = vm::clearCodes)
+                            Tab.Codes -> CodesScreen(s, onRead = vm::readCodes, onClear = vm::clearCodes, onScan = vm::scanFaults)
                             Tab.Trips -> TripsScreen(
                                 s,
                                 logFile = vm::tripLogFile,
