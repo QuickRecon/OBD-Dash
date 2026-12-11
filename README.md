@@ -1,6 +1,6 @@
 # Local Extended build
 
-This checkout builds **OBD Dash Extended** (`com.obddash.extended`, version 1.9-extended).
+This checkout builds **OBD Dash Extended** (`com.obddash.extended`, version 1.10-extended).
 It can coexist with the original signed upstream app. It logs all detected standard
 Mode 01 readings (decoded values plus raw payloads and sample ages) to the trip CSV,
 and offers every decoded/detected raw field as an Android Auto tile. Original CSV
@@ -8,8 +8,12 @@ column positions remain compatible. See `../releases/2026-12-09-extended/README.
 for installation, sampling semantics, validation and limitations.
 
 In **Profile → Android Auto connection**, **Suspend background OBD outside Android Auto**
-defaults to on. The app listens for projection changes while its process is running.
-Opening OBD Dash on the car screen starts the app if needed. Projection ending
+defaults to on. On Android 12 or later, choose **Link car stereo**, select the
+paired head unit that automatically connects to your phone, and approve the Android
+prompt. Save your OBD adapter by connecting successfully once. Android then wakes
+the process on stereo presence. OBD Dash waits for confirmed Android Auto projection
+before contacting the adapter, including when projection was already active at wake.
+Projection ending
 finishes the current recording and stops Bluetooth retries. You can connect manually
 while using the phone screen. Turn the setting off to keep recording phone-only
 drives with the screen locked.

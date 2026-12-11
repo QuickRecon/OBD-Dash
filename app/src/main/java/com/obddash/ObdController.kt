@@ -227,7 +227,12 @@ class ObdController(app: Application) {
         if (projected == policy.projected) return
         policy = policy.copy(projected = projected, manual = false)
         _state.update { it.copy(projected = projected) }
-        if (projected && policy.restricted) connectLastIfIdle() else enforcePolicy()
+        if (projected && policy.restricted) {
+            val available = connectLastIfIdle()
+            android.util.Log.i("ObdProjection", if (available) "Projected; adapter session requested" else "Projected; saved adapter unavailable")
+        } else {
+            enforcePolicy()
+        }
     }
 
     fun setSuspendOutsideAuto(enabled: Boolean) {
@@ -414,7 +419,8 @@ class ObdController(app: Application) {
                 elm?.close()
                 elm = null
                 val wasRecovering = reconnectAttempt > 0
-                if ((reachedConnected || wasRecovering) && t !is SecurityException && reconnectAttempt < MAX_RECONNECTS) {
+                val startingDrive = policy.projected && policy.restricted && !policy.manual
+                if ((reachedConnected || wasRecovering || startingDrive) && t !is SecurityException && reconnectAttempt < MAX_RECONNECTS) {
                     reconnectAttempt++
                     _state.update {
                         it.copy(

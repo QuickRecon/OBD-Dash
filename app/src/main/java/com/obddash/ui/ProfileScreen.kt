@@ -226,6 +226,10 @@ fun ProfileScreen(
                 color = DashColors.Muted, style = MaterialTheme.typography.bodySmall,
             )
 
+            if (android.os.Build.VERSION.SDK_INT >= 31) {
+                HeadUnitSetup(s)
+            }
+
             SectionLabel("Android Auto theme")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 CarTheme.entries.forEach { t ->
