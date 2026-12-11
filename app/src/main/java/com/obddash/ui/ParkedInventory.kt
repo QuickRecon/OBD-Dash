@@ -54,7 +54,7 @@ internal fun ParkedInventoryCard(s: UiState, scan: (String) -> Unit, open: (File
                 ParkedModule.entries.forEach { module ->
                     Row {
                         Text(module.label, Modifier.width(76.dp))
-                        latest.forEach { Text(it.modules[module.label] ?: "Untested", Modifier.width(144.dp)) }
+                        latest.forEach { Text(it.modules[module.label] ?: "Untested", Modifier.width(144.dp).padding(end = 10.dp), style = MaterialTheme.typography.bodyMedium) }
                     }
                 }
             }
