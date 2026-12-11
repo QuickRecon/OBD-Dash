@@ -126,8 +126,9 @@ fun CodesScreen(s: UiState, onRead: () -> Unit, onClear: () -> Unit, onScan: () 
 
     report?.let { file ->
         val context = androidx.compose.ui.platform.LocalContext.current
-        val body by androidx.compose.runtime.produceState("Loading…", file) {
-            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        var body by remember(file) { mutableStateOf("Loading…") }
+        LaunchedEffect(file) {
+            body = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 runCatching { file.readText() }.getOrElse { "Could not open report: ${it.localizedMessage}" }
             }
         }
