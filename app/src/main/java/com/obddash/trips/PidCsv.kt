@@ -18,7 +18,7 @@ object PidCsv {
         com.obddash.obd.RangerPid.DESIRED_SLIP.let { listOf(it.column, it.rawColumn, it.ageColumn) } +
         listOf("raw_7e0_22_1e35", "age_7e0_22_1e35_ms",
             "instant_fuel_lph", "instant_fuel_l_per_100km", "instant_fuel_source") +
-        com.obddash.obd.Temperatures.probes.map { it.column }
+        com.obddash.obd.Temperatures.probes.map { it.column } + "elm_01_78_reply"
     val columns: List<String> = Pid.entries.map {
         "pid_01_%02x_%s".format(Locale.US, it.code, it.name.lowercase(Locale.US))
     } + SENSOR_CODES.flatMap { code ->

@@ -17,7 +17,8 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import androidx.core.content.res.ResourcesCompat
 import com.obddash.ConnState
-import com.obddash.HISTORY_POINTS
+import android.os.SystemClock
+import com.obddash.PlotWindow
 import com.obddash.R
 import com.obddash.UiState
 import com.obddash.ui.TileData
@@ -143,7 +144,7 @@ class CarDashRenderer(context: Context) {
         if (expanded != null) {
             hits[expanded.historyKey] = r
             val scale = minOf(d * 2, r.height() / 125, r.width() / 170)
-            drawTile(c, r, scale, expanded, s.history[expanded.historyKey], expanded = true)
+            drawTile(c, r, scale, expanded, s, expanded = true)
             return
         }
         focus = null
@@ -226,11 +227,11 @@ class CarDashRenderer(context: Context) {
             val top = area.top + row * (th + gap)
             val bounds = RectF(left, top, left + tw, top + th)
             hits[t.historyKey] = bounds
-            drawTile(c, bounds, minOf(d, tw / 108, th / 78), t, s.history[t.historyKey])
+            drawTile(c, bounds, minOf(d, tw / 108, th / 78), t, s)
         }
     }
 
-    private fun drawTile(c: Canvas, r: RectF, d: Float, t: TileData, history: FloatArray?, expanded: Boolean = false) {
+    private fun drawTile(c: Canvas, r: RectF, d: Float, t: TileData, state: UiState, expanded: Boolean = false) {
         // Glass card: lifted gradient + hairline border (amber-tinted when warning)
         val corner = 16 * d
         fill.shader = LinearGradient(0f, r.top, 0f, r.bottom, surfaceHigh, surface, Shader.TileMode.CLAMP)
@@ -290,17 +291,10 @@ class CarDashRenderer(context: Context) {
         text.color = muted
         c.drawText(t.unit, r.left + px + vw + 5 * d, valueY, text)
 
-        val showTime = expanded && history != null
-        val spark = RectF(r.left + px, valueY + 6 * d, r.right - px, r.bottom - (if (showTime) 22 else 8) * d)
-        if (showTime) {
-            text.textSize = 9 * d
-            c.drawText("60 s ago", spark.left, r.bottom - 7 * d, text)
-            text.textAlign = Paint.Align.RIGHT
-            c.drawText("Now", spark.right, r.bottom - 7 * d, text)
-            text.textAlign = Paint.Align.LEFT
-        }
-        if (spark.height() > 8 * d) {
-            drawSparkline(c, spark, history, t.minSpan, if (t.warn) amber else accent, d)
+        val spark = RectF(r.left + px, valueY + 8 * d, r.right - px, r.bottom - (if (expanded) 22 else 8) * d)
+        if (expanded) spark.left += 40 * d
+        if (spark.width() > 0 && spark.height() > 8 * d) {
+            drawSparkline(c, spark, state.tileHistory(t.historyKey), state.historyTimes, t, if (t.warn) amber else accent, d, expanded)
         }
     }
 
@@ -313,51 +307,81 @@ class CarDashRenderer(context: Context) {
 
     // ------------------------------------------------------------------ sparkline
 
-    private fun drawSparkline(c: Canvas, r: RectF, points: FloatArray?, minSpan: Float, color: Int, d: Float) {
+    private fun drawSparkline(c: Canvas, r: RectF, points: FloatArray?, times: LongArray, tile: TileData, color: Int, d: Float, expanded: Boolean) {
         line.shader = null
         line.color = track
         line.strokeWidth = 1 * d
         line.pathEffect = DashPathEffect(floatArrayOf(2 * d, 4 * d), 0f)
         c.drawLine(r.left, r.bottom, r.right, r.bottom, line)
         line.pathEffect = null
-        if (points == null || points.size < 2) return
-
+        val right = r.right
+        val now = SystemClock.elapsedRealtime()
+        val pixelsPerSecond = PlotWindow.PIXELS_PER_SECOND
+        if (expanded) {
+            text.color = muted
+            text.textSize = 9 * d
+            text.textAlign = Paint.Align.RIGHT
+            val stepSeconds = listOf(5, 10, 15, 30, 60, 120, 300).firstOrNull { it * pixelsPerSecond >= 40 * d } ?: 300
+            var seconds = 0
+            while (seconds * pixelsPerSecond <= r.width()) {
+                val x = right - seconds * pixelsPerSecond
+                c.drawLine(x, r.top, x, r.bottom, line)
+                c.drawText(if (seconds == 0) "Now" else "−${seconds}s", x, r.bottom + 14 * d, text)
+                seconds += stepSeconds
+            }
+        }
+        if (points == null || points.size < 2 || times.size < points.size) return
+        val window = PlotWindow(times, points.size, now, right, r.left)
+        val first = window.first
+        fun displayed(v: Float): Float = when (tile.unit) {
+            "°F" -> v * 1.8f + 32
+            "mph", "mi" -> v * 0.621371f
+            else -> v
+        }
         var lo = Float.POSITIVE_INFINITY
         var hi = Float.NEGATIVE_INFINITY
-        var finite = 0
-        for (v in points) if (!v.isNaN()) { lo = minOf(lo, v); hi = maxOf(hi, v); finite++ }
-        if (finite < 2) return
-        if (hi - lo < minSpan) {
-            val mid = (hi + lo) / 2f
-            lo = mid - minSpan / 2f
-            hi = mid + minSpan / 2f
+        for (i in first until points.size) {
+            val v = displayed(points[i])
+            if (v.isFinite()) { lo = minOf(lo, v); hi = maxOf(hi, v) }
         }
-        val pad = (hi - lo) * 0.08f
+        if (!lo.isFinite()) return
+        if (hi - lo < tile.minSpan) {
+            val mid = (hi + lo) / 2f
+            lo = mid - tile.minSpan / 2f
+            hi = mid + tile.minSpan / 2f
+        }
+        val pad = ((hi - lo) * 0.08f).coerceAtLeast(0.001f)
         lo -= pad
         hi += pad
-
-        val dotR = 3 * d
-        val top = r.top + dotR
+        val top = r.top
         val bottom = r.bottom
-        val right = r.right - dotR
-        val stepX = (right - r.left) / (HISTORY_POINTS - 1)
-        val offset = HISTORY_POINTS - points.size
-        fun x(i: Int) = r.left + (i + offset) * stepX
         fun y(v: Float) = bottom - (v - lo) / (hi - lo) * (bottom - top)
+        if (expanded) {
+            for (tick in listOf(lo, (lo + hi) / 2, hi)) {
+                val tickY = y(tick)
+                c.drawLine(r.left, tickY, right, tickY, line)
+                val label = if (hi - lo < 10) "%.2f".format(tick) else "%.0f".format(tick)
+                c.drawText(label, r.left - 3*d, tickY + 3*d, text)
+            }
+        }
 
         linePath.reset()
         areaPath.reset()
         var penDown = false
         var lastX = 0f
         var lastY = 0f
-        for (i in points.indices) {
-            val v = points[i]
+        for (i in first until points.size) {
+            if (window.gapBefore(i)) {
+                if (penDown) { areaPath.lineTo(lastX, bottom); areaPath.close() }
+                penDown = false
+            }
+            val v = displayed(points[i])
             if (v.isNaN()) {
                 if (penDown) { areaPath.lineTo(lastX, bottom); areaPath.close() }
                 penDown = false
                 continue
             }
-            val px = x(i)
+            val px = window.x(i)
             val py = y(v)
             if (!penDown) {
                 linePath.moveTo(px, py)

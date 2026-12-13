@@ -13,10 +13,10 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
-import com.obddash.HISTORY_POINTS
+import com.obddash.PlotWindow
 
 /**
- * Running graph of the last [HISTORY_POINTS] samples. Newest sample is at the right edge,
+ * Running graph at the shared pixel/time scale. Newest sample is at the right edge,
  * so the line grows in from the right after connecting. NaN samples break the line.
  *
  * The y-axis auto-scales to the window, but never tighter than [minSpan] so sensor
@@ -25,6 +25,7 @@ import com.obddash.HISTORY_POINTS
 @Composable
 fun Sparkline(
     points: FloatArray?,
+    times: LongArray,
     minSpan: Float,
     color: Color,
     modifier: Modifier = Modifier,
@@ -43,11 +44,19 @@ fun Sparkline(
             pathEffect = PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 4.dp.toPx())),
         )
 
-        if (points == null || points.size < 2) return@Canvas
+        if (points == null || points.size < 2 || times.size < points.size || right <= 0) return@Canvas
         var lo = Float.POSITIVE_INFINITY
         var hi = Float.NEGATIVE_INFINITY
         var finiteCount = 0
-        for (v in points) if (!v.isNaN()) { lo = minOf(lo, v); hi = maxOf(hi, v); finiteCount++ }
+        val window = PlotWindow(times, points.size, android.os.SystemClock.elapsedRealtime(), right, 0f)
+        val first = window.first
+        for (i in first until points.size) {
+            val v = points[i]
+            if (!v.isFinite()) continue
+            lo = minOf(lo, v)
+            hi = maxOf(hi, v)
+            finiteCount++
+        }
         if (finiteCount < 2) return@Canvas
         if (hi - lo < minSpan) {
             val mid = (hi + lo) / 2f
@@ -58,9 +67,6 @@ fun Sparkline(
         lo -= pad
         hi += pad
 
-        val stepX = right / (HISTORY_POINTS - 1)
-        val offset = HISTORY_POINTS - points.size
-        fun x(i: Int) = (i + offset) * stepX
         fun y(v: Float) = bottom - (v - lo) / (hi - lo) * (bottom - top)
 
         val line = Path()
@@ -68,7 +74,7 @@ fun Sparkline(
         var penDown = false
         var lastX = 0f
         var lastY = 0f
-        for (i in points.indices) {
+        for (i in first until points.size) {
             val v = points[i]
             if (v.isNaN()) {
                 if (penDown) {
@@ -78,7 +84,12 @@ fun Sparkline(
                 penDown = false
                 continue
             }
-            val px = x(i)
+            if (penDown && window.gapBefore(i)) {
+                area.lineTo(lastX, bottom)
+                area.close()
+                penDown = false
+            }
+            val px = window.x(i)
             val py = y(v)
             if (!penDown) {
                 line.moveTo(px, py)

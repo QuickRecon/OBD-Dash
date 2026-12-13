@@ -1,6 +1,6 @@
 # Local Extended build
 
-This checkout builds **OBD Dash Extended** (`com.obddash.extended`, version 1.12-extended).
+This checkout builds **OBD Dash Extended** (`com.obddash.extended`, version 1.13-extended).
 It can coexist with the original signed upstream app. It logs all detected standard
 Mode 01 readings (decoded values plus raw payloads and sample ages) to the trip CSV,
 and offers every decoded/detected raw field as an Android Auto tile. Original CSV

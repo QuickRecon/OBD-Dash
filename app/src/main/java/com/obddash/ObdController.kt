@@ -45,9 +45,10 @@ import kotlin.math.sin
 
 enum class ConnState { Idle, Connecting, Connected, Error }
 
-/** Running graphs: one sample every [HISTORY_STEP_MS], [HISTORY_POINTS] samples = 60 s window. */
+/** Sampling cadence for display history, independent of OBD polling. */
 const val HISTORY_STEP_MS = 250L
-const val HISTORY_POINTS = 240
+private const val RETAINED_POINTS = 3600 // 15 minutes at 4 Hz
+internal const val FUEL_FLOW_HISTORY = "FUEL_FLOW_HISTORY"
 const val VOLTAGE_KEY = "VOLTAGE"
 /** History/tile key for the current trip's average fuel economy. */
 const val FUEL_AVG_KEY = "FUEL_AVG"
@@ -132,12 +133,15 @@ data class UiState(
     /** Fuel used so far this trip (MAF estimate); null without a trip or a MAF sensor. */
     val tripFuelLiters: Double? = null,
     /** Recent samples keyed by Pid.name (or [VOLTAGE_KEY]); NaN marks a missing reading. */
+    val historyTimes: LongArray = longArrayOf(),
     val history: Map<String, FloatArray> = emptyMap(),
     val profile: Profile = Profile(),
     /** VIN reported by the connected car (mode 09), if any. */
     val carVin: String? = null,
     val vinReading: Boolean = false,
 ) {
+    fun tileHistory(key: String) = history[if (key == FUEL_INSTANT_KEY && instant.idle) FUEL_FLOW_HISTORY else key]
+
     val tripLitersPer100Km: Double?
         get() = tripFuelLiters?.takeIf { tripDistanceKm >= 0.5 }?.let { 100 * it / tripDistanceKm }
 
@@ -472,13 +476,18 @@ class ObdController(app: Application) {
         var windowStart = SystemClock.elapsedRealtime()
         var rate = 0f
         var quietCycles = 0
+        var exhaustReply = ""
 
         while (currentCoroutineContext().isActive) {
             // Selected car tiles get the same priority as dashboard sensors. Re-evaluate
             // every cycle so changing a tile doesn't require reconnecting the adapter.
+            val state = _state.value
+            val ranger = e.rangerAddressing && (state.carVin?.startsWith("MNAUMA") == true ||
+                (state.profile.make.trim().equals("Ford", true) && state.profile.model.contains("Ranger", true)))
+            val eligible = if (ranger && 0x78 !in allCodes) allCodes + 0x78 else allCodes
             val selected = _state.value.carTiles.mapNotNull(::tilePidCode).toSet()
-            val dashboard = allCodes.filter { it !in fast && (it in selected || Pid.byCode[it]?.dashboard == true) }
-            val background = allCodes.filter { it !in fast && it !in dashboard }
+            val dashboard = eligible.filter { it !in fast && (it in selected || Pid.byCode[it]?.dashboard == true) }
+            val background = eligible.filter { it !in fast && it !in dashboard }
             val batch = ArrayList<Int>(fast)
             repeat(min(2, dashboard.size)) { batch += dashboard[dashIndex++ % dashboard.size] }
             repeat(min(3, background.size)) { batch += background[bgIndex++ % background.size] }
@@ -486,7 +495,13 @@ class ObdController(app: Application) {
             val requests = if (quietCycles >= 2) listOf(0) else batch.distinct().sortedBy { it == Pid.RPM.code }
             var answered = false
             for (code in requests) {
-                val reply = e.send("01%02X".format(java.util.Locale.US, code))
+                val command = "01%02X".format(java.util.Locale.US, code)
+                val physical = ranger && code in com.obddash.obd.PcmMode01.longPids
+                val wire = if (physical) e.readLongEnginePid(command) else e.send(command)
+                if (code == 0x78) {
+                    exhaustReply = wire.lineSequence().joinToString(" / ") { it.trim() }.take(256).ifBlank { "TIMEOUT" }
+                }
+                val reply = if (physical) com.obddash.obd.PcmMode01.message(wire, code).orEmpty() else wire
                 val payload = ObdParser.rawValue(reply, code)
                 if (payload != null) {
                     answered = true
@@ -498,6 +513,9 @@ class ObdController(app: Application) {
                         val decoded = ObdParser.value(pid, reply)
                         if (decoded != null) values[pid] = decoded else values.remove(pid)
                     }
+                } else if (physical) {
+                    raw.remove(code)
+                    sampledAt.remove(code)
                 }
             }
             if (!answered) {
@@ -514,10 +532,7 @@ class ObdController(app: Application) {
             val waking = quietCycles >= 2
             quietCycles = 0
             if (waking) continue
-            val state = _state.value
-            val ranger = state.carVin?.startsWith("MNAUMA") == true ||
-                (state.profile.make.trim().equals("Ford", true) && state.profile.model.contains("Ranger", true))
-            if (ranger && e.rangerAddressing) {
+            if (ranger) {
                 val started = SystemClock.elapsedRealtime()
                 val due = RangerPid.entries.filter { started >= nextAttempt.getOrDefault(it, 0L) }
                     .sortedBy { it != RangerPid.TURBINE }
@@ -536,7 +551,7 @@ class ObdController(app: Application) {
                 responses = 0
                 windowStart = now
             }
-            publish(values.toMap(), voltage, rate, raw.toMap(), sampledAt.toMap(), transmission.toMap())
+            publish(values.toMap(), voltage, rate, raw.toMap(), sampledAt.toMap(), transmission.toMap(), exhaustReply)
         }
     }
 
@@ -607,7 +622,7 @@ class ObdController(app: Application) {
 
     private fun publish(values: Map<Pid, Float>, voltage: Float?, rate: Float, raw: Map<Int, String>,
                         sampledAt: Map<Int, Long> = (raw.keys + values.keys.map { it.code }).associateWith { SystemClock.elapsedRealtime() },
-                        transmission: Map<RangerPid, RangerSample> = emptyMap()) {
+                        transmission: Map<RangerPid, RangerSample> = emptyMap(), exhaustReply: String = "") {
         val instant = InstantFuel.sample(values, sampledAt, SystemClock.elapsedRealtime(), _state.value.profile.fuel)
         val temperatures = com.obddash.obd.Temperatures.decode(raw)
         val r = recorder
@@ -622,6 +637,7 @@ class ObdController(app: Application) {
                 instant.lph?.let { put("instant_fuel_lph", it.toString()) }
                 instant.per100?.let { put("instant_fuel_l_per_100km", it.toString()) }
                 instant.source?.let { put("instant_fuel_source", it) }
+                put("elm_01_78_reply", exhaustReply)
                 for ((probe, value) in temperatures) put(probe.column, value.toString())
                 val turbine = transmission[RangerPid.TURBINE]
                 val engineAt = sampledAt[Pid.RPM.code]
@@ -676,29 +692,38 @@ class ObdController(app: Application) {
         history.clear()
         _state.update { it.copy(history = emptyMap()) }
         historyJob = scope.launch {
-            var fuelUnit: Pair<Boolean, Boolean>? = null
+            val times = ArrayDeque<Long>()
+            var previousImperial = _state.value.imperial
             while (isActive) {
                 delay(HISTORY_STEP_MS)
                 val s = _state.value
+                if (s.imperial != previousImperial) {
+                    for (key in listOf(FUEL_AVG_KEY, FUEL_INSTANT_KEY, FUEL_FLOW_HISTORY)) history.remove(key)
+                    previousImperial = s.imperial
+                }
+                times.addLast(SystemClock.elapsedRealtime())
+                if (times.size > RETAINED_POINTS) times.removeFirst()
                 for (pid in s.supported) pushSample(pid.name, s.values[pid])
-                for ((probe, temperature) in s.temperatures) pushSample(probe.column, temperature)
-                for ((field, sample) in s.transmission) pushSample(field.name, sample.value)
+                for (probe in com.obddash.obd.Temperatures.probes) {
+                    if (probe in s.temperatures || probe.column in history) pushSample(probe.column, s.temperatures[probe])
+                }
+                for (field in RangerPid.entries) {
+                    if (field in s.transmission || field.name in history) pushSample(field.name, s.transmission[field]?.value)
+                }
                 pushSample(VOLTAGE_KEY, s.voltage)
                 pushSample(FUEL_AVG_KEY, s.economyDisplay(s.tripLitersPer100Km)?.toFloat())
-                val unit = s.instant.idle to s.imperial
-                if (unit != fuelUnit) history.remove(FUEL_INSTANT_KEY)
-                fuelUnit = unit
-                pushSample(FUEL_INSTANT_KEY, s.instantDisplay?.toFloat())
+                pushSample(FUEL_INSTANT_KEY, s.economyDisplay(s.instant.per100)?.toFloat())
+                pushSample(FUEL_FLOW_HISTORY, s.instant.lph?.let { if (s.imperial) it * 0.264172 else it }?.toFloat())
                 val snapshot = history.mapValues { (_, q) -> q.toFloatArray() }
-                _state.update { it.copy(history = snapshot) }
+                _state.update { it.copy(history = snapshot, historyTimes = times.toLongArray()) }
             }
         }
     }
 
     private fun pushSample(key: String, value: Float?) {
-        val q = history.getOrPut(key) { ArrayDeque(HISTORY_POINTS + 1) }
+        val q = history.getOrPut(key) { ArrayDeque() }
         q.addLast(value ?: Float.NaN)
-        if (q.size > HISTORY_POINTS) q.removeFirst()
+        if (q.size > RETAINED_POINTS) q.removeFirst()
     }
 
     private fun stopSession() {

@@ -101,6 +101,23 @@ class Elm327 private constructor(private val socket: BluetoothSocket) : Closeabl
         }
     }
 
+    /** One scheduled read; all AT commands configure only the local adapter. */
+    internal suspend fun readLongEnginePid(command: String): String = lock.withLock {
+        try {
+            if (exchange("ATSH7E0") != "OK" || exchange("ATH1") != "OK") {
+                return@withLock "ADAPTER SETUP REFUSED"
+            }
+            exchange(command)
+        } finally {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                if (exchange("ATH0") != "OK" || exchange("ATSH7DF") != "OK") {
+                    close()
+                    throw IOException("Could not restore the OBD polling address and format")
+                }
+            }
+        }
+    }
+
     internal suspend fun faultRequest(address: String, command: String): String = lock.withLock {
         require(rangerAddressing && address in setOf("7E0", "7E1"))
         require(command in setOf("03", "07", "0A", "1902AF", "1903") ||
@@ -184,6 +201,10 @@ class Elm327 private constructor(private val socket: BluetoothSocket) : Closeabl
         // Protocol numbers 6–9 (and A–C on STN chips) are CAN, which formats DTC replies differently.
         val number = send("ATDPN").trim().removePrefix("A").take(1)
         rangerAddressing = number == "6"
+        if (rangerAddressing) {
+            send("ATCAF1") // ELM supplies the request PCI
+            send("ATCFC1") // ELM sends ISO-TP flow control for first frames
+        }
         isCan = number in setOf("6", "7", "8", "9", "A", "B", "C")
         return send("ATDP").removePrefix("AUTO,").trim().ifEmpty { "Unknown protocol" }
     }

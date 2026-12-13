@@ -61,6 +61,7 @@ fun Dashboard(s: UiState) {
 
     val rpmGauge: @Composable (Modifier) -> Unit = { m ->
         GaugeWithGraph(
+            times = s.historyTimes,
             history = s.history[Pid.RPM.name],
             minSpan = 500f,
             graphColor = if (rpmInRed) DashColors.Red else DashColors.Accent,
@@ -75,6 +76,7 @@ fun Dashboard(s: UiState) {
     }
     val speedGauge: @Composable (Modifier) -> Unit = { m ->
         GaugeWithGraph(
+            times = s.historyTimes,
             history = s.history[Pid.SPEED.name],
             minSpan = 10f,
             graphColor = DashColors.Accent,
@@ -126,6 +128,7 @@ fun Dashboard(s: UiState) {
 
 @Composable
 private fun GaugeWithGraph(
+    times: LongArray,
     history: FloatArray?,
     minSpan: Float,
     graphColor: androidx.compose.ui.graphics.Color,
@@ -138,18 +141,12 @@ private fun GaugeWithGraph(
     ) {
         Box(contentAlignment = Alignment.Center) { gauge() }
         Sparkline(
-            points = history,
+            points = history, times = times,
             minSpan = minSpan,
             color = graphColor,
             modifier = Modifier.fillMaxWidth().height(34.dp).padding(horizontal = 6.dp),
         )
-        Text(
-            "LAST 60 S",
-            color = DashColors.Muted.copy(alpha = 0.7f),
-            style = MaterialTheme.typography.labelSmall,
-            fontSize = 9.sp,
-            modifier = Modifier.padding(top = 4.dp),
-        )
+
     }
 }
 
@@ -158,7 +155,7 @@ private fun TileGrid(tiles: List<TileData>, s: UiState, columns: Int = 2) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         tiles.chunked(columns).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                row.forEach { StatTile(it, s.history[it.historyKey], Modifier.weight(1f)) }
+                row.forEach { StatTile(it, s.tileHistory(it.historyKey), s.historyTimes, Modifier.weight(1f)) }
                 repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
@@ -166,7 +163,7 @@ private fun TileGrid(tiles: List<TileData>, s: UiState, columns: Int = 2) {
 }
 
 @Composable
-private fun StatTile(t: TileData, history: FloatArray?, modifier: Modifier = Modifier) {
+private fun StatTile(t: TileData, history: FloatArray?, times: LongArray, modifier: Modifier = Modifier) {
     Column(
         modifier.glass(tint = if (t.warn) DashColors.Amber else null).padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 12.dp),
     ) {
@@ -208,7 +205,7 @@ private fun StatTile(t: TileData, history: FloatArray?, modifier: Modifier = Mod
         }
         Spacer(Modifier.height(4.dp))
         Sparkline(
-            points = history,
+            points = history, times = times,
             minSpan = t.minSpan,
             color = if (t.warn) DashColors.Amber else DashColors.Accent,
             modifier = Modifier.fillMaxWidth().height(40.dp),
