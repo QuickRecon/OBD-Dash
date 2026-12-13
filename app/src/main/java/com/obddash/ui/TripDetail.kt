@@ -116,7 +116,7 @@ fun TripDetailScreen(
     // The previous log stays on screen while a reload runs. null = still loading.
     var result by remember(logFile) { mutableStateOf<Result<TripLog?>?>(null) }
     LaunchedEffect(logFile, trip.endMs) {
-        val loaded = withContext(Dispatchers.IO) { TripLog.read(logFile) }
+        val loaded = withContext(Dispatchers.IO) { TripLog.read(logFile, FuelType.entries.firstOrNull { it.label == trip.fuelLabel } ?: FuelType.PETROL) }
         result = Result.success(loaded)
     }
     val log = result?.getOrNull()
@@ -221,7 +221,7 @@ private fun Summary(trip: Trip, log: TripLog?, profile: Profile, imperial: Boole
             )
         }
         Text(
-            "*estimated from air flow, assuming ${trip.fuelLabel.lowercase()}" + when {
+            "*${trip.fuelNote}" + when {
                 trip.fuelLiters == null -> ""
                 trip.pricePerLiter != null -> ", at the fuel price set when it was recorded"
                 profile.pricePerLiter != null -> ", at your current fuel price"
@@ -273,7 +273,7 @@ private fun SpeedBreakdown(log: TripLog, imperial: Boolean) {
 
 @Composable
 private fun Charts(trip: Trip, log: TripLog, imperial: Boolean, events: List<DrivingEvent>, scrub: Int?, onScrub: (Int?) -> Unit) {
-    val series = remember(log, imperial, events) { buildSeries(trip, log, imperial, events) }
+    val series = remember(log, imperial, events) { buildSeries(log, imperial, events) }
     val duration = log.elapsed.last().coerceAtLeast(1f)
 
     SectionLabel("Graphs", trailing = {
@@ -327,14 +327,10 @@ private fun Charts(trip: Trip, log: TripLog, imperial: Boolean, events: List<Dri
     }
 }
 
-private fun buildSeries(trip: Trip, log: TripLog, imperial: Boolean, events: List<DrivingEvent>): List<Series> {
+private fun buildSeries(log: TripLog, imperial: Boolean, events: List<DrivingEvent>): List<Series> {
     fun map(a: FloatArray, f: (Float) -> Float) = FloatArray(a.size) { if (a[it].isNaN()) Float.NaN else f(a[it]) }
     val temp: (Float) -> Float = if (imperial) { c -> c * 9f / 5f + 32f } else { c -> c }
     val tu = if (imperial) "°F" else "°C"
-    val fuel = FuelType.entries.firstOrNull { it.label == trip.fuelLabel } ?: FuelType.PETROL
-    // g/s air → L/h fuel (or gal/h)
-    val perHour = 3600.0 / fuel.afr / fuel.densityGPerL * (if (imperial) 0.264172 else 1.0)
-
     return listOf(
         Series("Speed", if (imperial) "mph" else "km/h", DashColors.Accent, 0, 20f,
             if (imperial) map(log.speed) { it * KM_TO_MI } else log.speed,
@@ -344,7 +340,7 @@ private fun buildSeries(trip: Trip, log: TripLog, imperial: Boolean, events: Lis
         Series("Throttle", "%", DashColors.Green, 0, 20f, log.throttle),
         Series("Engine load", "%", DashColors.Amber, 0, 20f, log.load),
         Series("Fuel rate*", if (imperial) "gal/h" else "L/h", DashColors.Red, 1, 2f,
-            map(log.maf) { (it * perHour).toFloat() }),
+            if (imperial) map(log.fuelRates) { it * 0.264172f } else log.fuelRates),
         Series("Coolant temp", tu, DashColors.Red, 0, 10f, map(log.coolant, temp), fromZero = false),
         Series("Intake air temp", tu, DashColors.Amber, 0, 10f, map(log.intake, temp), fromZero = false),
         Series("Fuel level", "%", DashColors.Green, 0, 10f, log.fuelLevel, fromZero = false),

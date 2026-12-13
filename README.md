@@ -96,13 +96,13 @@ The tiles shown here were picked under **Profile → Android Auto tiles**, with 
 ## Features
 - Connects to **paired** Bluetooth Classic (SPP) ELM327 adapters, including cheap clones (it falls back to RFCOMM channel 1)
 - Large animated arc gauges for **RPM** (red zone from 6500) and **Speed**
-- Tiles for battery voltage, throttle, engine load, coolant, intake air, manifold pressure, MAF, timing advance and fuel level, each with a range bar and warning colours, plus **instant fuel economy** and a live **trip fuel average** (km/L or mpg, estimated from the MAF sensor; the average appears after the first 0.5 km)
+- Tiles for battery voltage, throttle, engine load, coolant, intake air, manifold pressure, MAF, timing advance and fuel level, each with a range bar and warning colours, plus **instant fuel economy** and a live **trip fuel average** (L/100 km or mpg, with L/h or gal/h at standstill for the instantaneous reading. The average appears after 0.5 km of paired speed and fuel readings)
 - Asks the car which PIDs it supports and hides the tiles it doesn't support
 - Switches between km/h and °C or mph and °F (the choice is saved)
 - Reconnects automatically to the last adapter you used
 - **Trouble codes** tab: shows whether the check-engine light is on, lists stored (mode 03) and pending (mode 07) codes with descriptions, and can clear codes (mode 04) after asking you to confirm
 - **Emissions readiness** on the Trouble codes tab: shows which of the car's emissions self-tests (catalyst, evap, O2 sensors, EGR and so on, or the diesel set) have finished since codes were last cleared, so you can tell whether the car is ready for an inspection. Also shown on the car screen's Codes list
-- **Trips** tab: a trip is recorded automatically each time you connect, with distance, duration, average and max speed, max RPM, and fuel used and economy estimated from the MAF sensor. Tap a trip for its detail page: extra stats (idle time, average RPM, max coolant, fuel level), a time-by-speed breakdown, and full-trip graphs of speed, RPM, throttle, load, fuel rate, temperatures, fuel level and battery that you can drag across to read every value at one moment. Each trip keeps a once-a-second CSV log (including GPS position) you can export through the share sheet. The current trip is saved every 30 s so a crash doesn't lose it
+- **Trips** tab: a trip is recorded automatically each time you connect, with distance, duration, average and max speed, max RPM, and fuel used and economy from ECU fuel rate with a MAF fallback. Tap a trip for its detail page: extra stats (idle time, average RPM, max coolant, fuel level), a time-by-speed breakdown, and full-trip graphs of speed, RPM, throttle, load, fuel rate, temperatures, fuel level and battery that you can drag across to read every value at one moment. Each trip keeps a once-a-second CSV log (including GPS position) you can export through the share sheet. The current trip is saved every 30 s so a crash doesn't lose it
 - **Trip map:** with location allowed, each trip's route is recorded from the phone's GPS and drawn on an OpenStreetMap map on the trip's page, coloured by speed, with the graph cursor shown on the map. Optional: without location access, trips record as before
 - **Driving score:** each trip gets a 0–100 score. Hard braking and hard acceleration cost the most and are marked on the speed graph; time above 75% of the redline and idling beyond 20% of the trip cost a little. Trips recorded before this version are scored from their logs
 - **Trip history:** totals for this week, month, year or all time (trips, distance, driving time, fuel, cost, economy, average score, longest trip), with a distance chart, and arrows to step back through earlier weeks, months and years. Demo trips aren't counted
@@ -179,7 +179,7 @@ app/src/main/java/com/obddash/
 To add a new reading, add an entry to `Pid` with its mode-01 code, range and decode formula. It appears as a tile automatically.
 
 ## Limitations
-- Fuel figures are estimates. They assume petrol (air-fuel ratio 14.7) and are blank on cars without a MAF sensor. Diesel figures will be wrong.
+- Trips use fresh ECU fuel rate (Mode 01 PID 5E) first, including a reported zero. When needed, the app estimates fuel rate from fresh MAF using the trip’s fuel type. The fixed air–fuel ratio can overestimate diesel consumption. Economy uses litres and distance from intervals with both signals, including fuel burned at zero speed. Opening the updated app recalculates earlier summaries from their local CSVs when usable fuel data exists.
 - If the Bluetooth connection drops in the middle of a drive, the trip is split into two.
 - Code descriptions cover common generic codes. Manufacturer-specific codes only show their category.
 - Adapters that only support BLE (some Vgate iCar Pro BLE or OBDLink CX models) need a separate BLE transport. Classic and "dual mode" adapters work.

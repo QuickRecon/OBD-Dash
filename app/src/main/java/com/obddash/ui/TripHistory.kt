@@ -158,7 +158,7 @@ fun TripHistory(trips: List<Trip>, profile: Profile, imperial: Boolean) {
             HistoryStat("Longest", t.longest?.let { Fmt.distance(it, imperial) } ?: "--", Modifier.weight(1f))
         }
         val notes = buildList {
-            add("*estimated from air flow")
+            add("*ECU fuel rate where available, with air-flow estimates for fallback and legacy trips")
             if (profile.pricePerLiter == null && t.cost == null) add("set a fuel price in Profile to see costs")
             if (trips.any { it.demo }) add("demo trips aren't counted")
         }
@@ -323,7 +323,7 @@ private fun totals(real: List<Trip>, range: Range, pricePerLiter: Double?): Tota
     val inRange = real.filter { it.id >= range.start && it.id < range.end }
     val withFuel = inRange.filter { it.fuelLiters != null }
     val fuel = withFuel.sumOf { it.fuelLiters ?: 0.0 }.takeIf { withFuel.isNotEmpty() }
-    val fuelDistance = withFuel.sumOf { it.distanceKm }
+    val fuelDistance = withFuel.sumOf { it.economyKm }
     val costs = inRange.mapNotNull { it.cost(pricePerLiter) }
     val scored = inRange.filter { it.score != null }
     // Weight by distance so a 2-minute hop doesn't count as much as a long drive.
@@ -343,7 +343,7 @@ private fun totals(real: List<Trip>, range: Range, pricePerLiter: Double?): Tota
         distance = inRange.sumOf { it.distanceKm },
         moving = inRange.sumOf { it.movingSeconds },
         fuel = fuel,
-        litersPer100 = fuel?.takeIf { fuelDistance >= 0.5 }?.let { it / fuelDistance * 100 },
+        litersPer100 = fuel?.takeIf { fuelDistance >= 0.5 }?.let { withFuel.sumOf { trip -> trip.economyLitres } / fuelDistance * 100 },
         cost = costs.takeIf { it.isNotEmpty() }?.sum(),
         avgScore = avgScore,
         longest = inRange.maxOfOrNull { it.distanceKm },

@@ -130,8 +130,10 @@ data class UiState(
     val trips: List<Trip> = emptyList(),
     val recordingTripId: Long? = null,
     val tripDistanceKm: Double = 0.0,
-    /** Fuel used so far this trip (MAF estimate); null without a trip or a MAF sensor. */
+    /** Fuel integrated over valid logged intervals. */
     val tripFuelLiters: Double? = null,
+    val tripEconomyKm: Double = tripDistanceKm,
+    val tripEconomyLitres: Double? = tripFuelLiters,
     /** Recent samples keyed by Pid.name (or [VOLTAGE_KEY]); NaN marks a missing reading. */
     val historyTimes: LongArray = longArrayOf(),
     val history: Map<String, FloatArray> = emptyMap(),
@@ -143,7 +145,7 @@ data class UiState(
     fun tileHistory(key: String) = history[if (key == FUEL_INSTANT_KEY && instant.idle) FUEL_FLOW_HISTORY else key]
 
     val tripLitersPer100Km: Double?
-        get() = tripFuelLiters?.takeIf { tripDistanceKm >= 0.5 }?.let { 100 * it / tripDistanceKm }
+        get() = tripEconomyLitres?.takeIf { tripEconomyKm >= 0.5 }?.let { 100 * it / tripEconomyKm }
 
     val instantLitersPer100Km: Double?
         get() = instant.per100
@@ -201,7 +203,7 @@ class ObdController(app: Application) {
     private var demoCodesCleared = false
 
     init {
-        backfillScores()
+        backfillTripSummaries()
     }
 
     // ---------------------------------------------------------------- devices
@@ -664,7 +666,8 @@ class ObdController(app: Application) {
         _state.update {
             it.copy(
                 temperatures = temperatures, instant = instant, transmission = transmission, values = values, voltage = voltage, readingsPerSec = rate, rawValues = raw, sampledAt = sampledAt,
-                tripDistanceKm = r?.distanceKm ?: 0.0, tripFuelLiters = r?.fuelLiters, trips = trips ?: it.trips,
+                tripDistanceKm = r?.distanceKm ?: 0.0, tripFuelLiters = r?.fuelLiters, tripEconomyLitres = r?.fuelTotals?.matchedLitres,
+                tripEconomyKm = r?.fuelTotals?.matchedKm ?: 0.0, trips = trips ?: it.trips,
             )
         }
     }
@@ -754,7 +757,7 @@ class ObdController(app: Application) {
         recorder = r
         if (!demo) location.start()
         lastAutosave = SystemClock.elapsedRealtime()
-        _state.update { it.copy(recordingTripId = r.id, tripDistanceKm = 0.0, tripFuelLiters = null) }
+        _state.update { it.copy(recordingTripId = r.id, tripDistanceKm = 0.0, tripFuelLiters = null, tripEconomyKm = 0.0, tripEconomyLitres = null) }
     }
 
     private fun finishTrip() {
@@ -765,7 +768,7 @@ class ObdController(app: Application) {
         val trips = runCatching {
             if (trip != null) tripStore.upsert(trip) else tripStore.delete(r.id)
         }.getOrDefault(_state.value.trips)
-        _state.update { it.copy(trips = trips, recordingTripId = null, tripDistanceKm = 0.0, tripFuelLiters = null) }
+        _state.update { it.copy(trips = trips, recordingTripId = null, tripDistanceKm = 0.0, tripFuelLiters = null, tripEconomyKm = 0.0, tripEconomyLitres = null) }
     }
 
     fun deleteTrip(id: Long) {
@@ -796,21 +799,30 @@ class ObdController(app: Application) {
     }
 
     /** Scores trips recorded before driving scores existed, from their logs, off the main thread. */
-    private fun backfillScores() {
-        val todo = _state.value.trips.filter { it.score == null && it.id != _state.value.recordingTripId }
+    private fun backfillTripSummaries() {
+        val todo = _state.value.trips.filter { (it.score == null || it.fuelSource == null) && it.id != _state.value.recordingTripId }
         if (todo.isEmpty()) return
         scope.launch {
             val redline = _state.value.profile.redlineRpm
             val scored = withContext(Dispatchers.IO) {
                 todo.mapNotNull { t ->
-                    val log = TripLog.read(tripStore.csvFile(t.id)) ?: return@mapNotNull null
-                    DrivingScore.from(log, redline)?.let { t.copy(score = it.first) }
+                    val fuel = FuelType.entries.firstOrNull { it.label == t.fuelLabel } ?: FuelType.PETROL
+                    val log = TripLog.read(tripStore.csvFile(t.id), fuel) ?: return@mapNotNull null
+                    val totals = log.fuelTotals
+                    val score = t.score ?: DrivingScore.from(log, redline)?.first
+                    val updated = if (t.fuelSource == null && totals.measuredLitres != null)
+                        t.copy(fuelLiters = totals.measuredLitres, economyKm = totals.matchedKm,
+                            economyLitres = totals.matchedLitres, fuelSource = totals.source, score = score)
+                    else t.copy(score = score)
+                    updated.takeIf { it != t }
                 }
             }
             if (scored.isEmpty()) return@launch
             // Don't overwrite a trip that changed (e.g. was deleted) while we were reading logs.
             val current = _state.value.trips.associateBy { it.id }
-            val still = scored.filter { current.containsKey(it.id) && current[it.id]?.score == null }
+            val original = todo.associateBy { it.id }
+            val still = scored.filter { current[it.id] == original[it.id] }
+            if (still.isEmpty()) return@launch
             val trips = runCatching { tripStore.upsertAll(still) }.getOrNull() ?: return@launch
             _state.update { it.copy(trips = trips) }
         }

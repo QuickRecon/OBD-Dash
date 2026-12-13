@@ -248,7 +248,7 @@ private fun TripCard(
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                "*estimated from air flow, assuming ${trip.fuelLabel.lowercase()}",
+                "*${trip.fuelNote}",
                 color = DashColors.Muted,
                 style = MaterialTheme.typography.labelSmall,
                 modifier = Modifier.weight(1f),

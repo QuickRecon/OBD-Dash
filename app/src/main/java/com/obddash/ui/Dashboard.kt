@@ -288,8 +288,6 @@ internal fun buildTiles(s: UiState, allFields: Boolean = false): List<TileData> 
         val value = if (s.imperial) celsius * 1.8f + 32 else celsius
         tiles += TileData(probe.label, "%.1f".format(value), if (s.imperial) "°F" else "°C", probe.column, 1f)
     }
-    // Instant economy and trip average, from the same MAF fuel estimate as the Trips tab,
-    // so only with a MAF sensor.
     if (Pid.MAF in s.supported || Pid.FUEL_RATE in s.supported) {
         val idle = s.instant.idle
         tiles += TileData(
@@ -299,8 +297,6 @@ internal fun buildTiles(s: UiState, allFields: Boolean = false): List<TileData> 
             historyKey = FUEL_INSTANT_KEY,
             minSpan = 2f,
         )
-    }
-    if (Pid.MAF in s.supported) {
         val economy = s.economyDisplay(s.tripLitersPer100Km)
         tiles += TileData(
             label = "Trip fuel avg",
