@@ -21,11 +21,14 @@ internal fun DiagScreen(s: UiState, onScan: () -> Unit, onParked: (String) -> Un
             ParkedInventoryCard(s, onParked) { report = it }
             DashCard {
                 Text("Ranger fault reports", fontWeight = FontWeight.SemiBold)
-                Text("The first Ranger connection after this update runs one read-only scan. Later scans are manual.")
+                Text("Automatic scanning runs once after telemetry starts. Retry interrupted scans here.")
                 TextButton(enabled = s.conn == ConnState.Connected && !s.demo && !s.codes.loading && !s.scanningFaults, onClick = onScan) {
                     Text("Scan PCM and TCM")
                 }
                 if (s.faultScanNote.isNotBlank()) Text(s.faultScanNote)
+                s.connectionLogs.forEach { file ->
+                    TextButton(onClick = { report = file }) { Text(file.nameWithoutExtension) }
+                }
                 s.faultReports.filterNot { it.name.startsWith("Socket_") }.forEach { file ->
                     TextButton(onClick = { report = file }) { Text(file.name.substringBeforeLast("-").removePrefix("Ranger_")) }
                 }
@@ -40,7 +43,7 @@ internal fun DiagScreen(s: UiState, onScan: () -> Unit, onParked: (String) -> Un
                 runCatching { file.readText() }.getOrElse { "Could not open report: ${it.localizedMessage}" }
             }
         }
-        AlertDialog(onDismissRequest = { report = null }, title = { Text(if (file.name.startsWith("Socket_")) "Socket inventory" else "Fault report") },
+        AlertDialog(onDismissRequest = { report = null }, title = { Text(if (file.name.startsWith("Socket_")) "Socket inventory" else if (file.name.startsWith("Connection_")) "Connection log" else "Fault report") },
             text = { androidx.compose.foundation.text.selection.SelectionContainer {
                 Text(body, Modifier.verticalScroll(rememberScrollState()), style = MaterialTheme.typography.bodySmall)
             } },

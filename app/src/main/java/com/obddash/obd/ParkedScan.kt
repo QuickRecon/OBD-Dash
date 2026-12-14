@@ -12,9 +12,13 @@ internal data class ModuleReply(val outcome: String, val details: List<String> =
     companion object {
         fun parse(raw: String): ModuleReply {
             if (raw.isBlank() || raw.trim().equals("NO DATA", true)) return ModuleReply("No reply")
-            val bytes = ObdParser.payloads(raw, "").singleOrNull() ?: return ModuleReply("Inconclusive")
+            val bytes = ObdParser.diagnosticReply(raw, 0x19) ?: return ModuleReply("Inconclusive")
             if (bytes.size == 3 && bytes[0] == 0x7F && bytes[1] == 0x19)
-                return ModuleReply("Answered (NRC %02X)".format(Locale.US, bytes[2]))
+                return ModuleReply(when (bytes[2]) {
+                    0x78 -> "Pending without final reply"
+                    0x11, 0x12 -> "Unsupported (NRC %02X)".format(Locale.US, bytes[2])
+                    else -> "Answered (NRC %02X)".format(Locale.US, bytes[2])
+                })
             if (bytes.size < 3 || bytes[0] != 0x59 || bytes[1] != 2 || (bytes.size - 3) % 4 != 0)
                 return ModuleReply("Inconclusive")
             val faults = bytes.drop(3).chunked(4).map { record ->

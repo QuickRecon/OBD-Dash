@@ -52,6 +52,18 @@ object ObdParser {
         return result
     }
 
+    /** Ignore only leading response-pending frames for this service. Reject ambiguous finals. */
+    fun diagnosticReply(raw: String, service: Int): IntArray? {
+        val pending = intArrayOf(0x7F, service, 0x78)
+        // Reports flatten line breaks to spaces. Split only a full matching pending prefix.
+        val prefix = "7F%02X78".format(java.util.Locale.US, service)
+        val normalized = raw.trim().replace(Regex("(?i)^($prefix) +"), "$1\r")
+        val messages = payloads(normalized, "")
+        if (messages.isEmpty()) return null
+        val final = messages.dropWhile { it.contentEquals(pending) }
+        return if (final.isEmpty()) pending else final.singleOrNull()
+    }
+
     /** Preserve all payload lines that answered; no invented numeric decoder. */
     fun rawValue(raw: String, pid: Int): String? = dataBytes(raw, pid)
         .takeIf { it.isNotEmpty() }?.joinToString(" | ") { bytes ->

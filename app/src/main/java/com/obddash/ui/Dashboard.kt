@@ -284,6 +284,9 @@ internal fun buildTiles(s: UiState, allFields: Boolean = false): List<TileData> 
         tiles += TileData(field.label, (if (temperature) "%.1f" else "%.0f").format(value),
             if (fahrenheit) "°F" else field.unit, field.name, 1f)
     }
+    for ((field, reading) in s.dpf) {
+        tiles += TileData(field.label, field.display(reading), field.unit, field.column, 1f)
+    }
     for ((probe, celsius) in s.temperatures) {
         val value = if (s.imperial) celsius * 1.8f + 32 else celsius
         tiles += TileData(probe.label, "%.1f".format(value), if (s.imperial) "°F" else "°C", probe.column, 1f)

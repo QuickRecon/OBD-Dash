@@ -96,6 +96,7 @@ data class UiState(
     val scanningFaults: Boolean = false,
     val parkedScanNote: String = "",
     val faultScanNote: String = "",
+    val connectionLogs: List<File> = emptyList(),
     val faultReports: List<File> = emptyList(),
     val conn: ConnState = ConnState.Idle,
     val message: String? = null,
@@ -110,6 +111,7 @@ data class UiState(
     /** Monotonic timestamp of each successful PID response. */
     val sampledAt: Map<Int, Long> = emptyMap(),
     val instant: InstantFuel = InstantFuel(null, null, null),
+    val dpf: Map<com.obddash.obd.Dpf, Float> = emptyMap(),
     val temperatures: Map<com.obddash.obd.TempProbe, Float> = emptyMap(),
     val transmission: Map<RangerPid, RangerSample> = emptyMap(),
     val adapterVersion: String? = null,
@@ -167,7 +169,37 @@ class ObdController(app: Application) {
     private val prefs = app.getSharedPreferences("obddash", Context.MODE_PRIVATE)
     private val adapter = app.getSystemService(BluetoothManager::class.java)?.adapter
     private val reportsDir = File(app.filesDir, "fault-reports")
-    private fun reports() = reportsDir.listFiles().orEmpty().filter { it.extension == "txt" }.sortedByDescending { it.name }
+    private fun connectionFiles() = reportsDir.listFiles().orEmpty()
+        .filter { it.name.startsWith("Connection_") && it.extension == "txt" }
+        .sortedByDescending { it.lastModified() }
+
+    private val logEvents = kotlinx.coroutines.channels.Channel<String>(256)
+
+    private fun logEvent(message: String) {
+        logEvents.trySend(java.time.OffsetDateTime.now().toString() + "  " + message)
+    }
+
+    // One writer keeps disk access off the adapter and UI threads. Publish only sealed logs.
+    private fun startLoggingEvents() {
+        scope.launch(Dispatchers.IO) {
+            var file: File? = null
+            for (line in logEvents) {
+                runCatching {
+                    reportsDir.mkdirs()
+                    val target = file ?: File.createTempFile("Connection_" + java.time.LocalDate.now() + "-", ".txt", reportsDir)
+                    target.appendText(line + "\n")
+                    file = target
+                    if (line.endsWith("Session closed") || line.endsWith("Scan ended") || target.length() >= 65536) {
+                        file = null
+                        val logs = connectionFiles()
+                        _state.update { it.copy(connectionLogs = logs) }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun reports() = reportsDir.listFiles().orEmpty().filter { it.extension == "txt" && !it.name.startsWith("Connection_") }.sortedByDescending { it.name }
     private val tripStore = TripStore(File(app.filesDir, "trips"))
     private val profileStore = ProfileStore(prefs)
     private val location = LocationTracker(app)
@@ -184,6 +216,7 @@ class ObdController(app: Application) {
                 ?: prefs.getString("car_tiles", null)?.let { cleanCarTiles(it.split(',') + listOf("RPM", "SPEED")) }
                 ?: DEFAULT_CAR_TILES,
             suspendOutsideAuto = prefs.getBoolean(KEY_SUSPEND, true),
+            connectionLogs = connectionFiles(),
             faultReports = reports(),
             lastAddress = prefs.getString(KEY_LAST, null),
             bluetoothAvailable = adapter != null,
@@ -203,6 +236,7 @@ class ObdController(app: Application) {
     private var demoCodesCleared = false
 
     init {
+        startLoggingEvents()
         backfillTripSummaries()
     }
 
@@ -387,13 +421,14 @@ class ObdController(app: Application) {
             val device = bt.getRemoteDevice(address)
             val name = runCatching { device.name }.getOrNull() ?: address
             val reconnecting = reconnectAttempt > 0
+            logEvent("Connecting, retry count $reconnectAttempt")
             _state.update {
                 it.copy(
                     conn = ConnState.Connecting,
                     message = if (reconnecting) "Connection lost. Reconnecting ($reconnectAttempt/$MAX_RECONNECTS)…"
                     else "Connecting to $name…",
                     deviceName = name,
-                    demo = false, temperatures = emptyMap(), instant = InstantFuel(null, null, null), transmission = emptyMap(), values = emptyMap(), voltage = null, protocol = null,
+                    demo = false, dpf = emptyMap(), temperatures = emptyMap(), instant = InstantFuel(null, null, null), transmission = emptyMap(), values = emptyMap(), voltage = null, protocol = null,
                     codes = if (reconnecting) it.codes else CodesState(),
                     rawValues = emptyMap(), sampledAt = emptyMap(), rawSupported = emptyList(), adapterVersion = null,
                     carVin = if (reconnecting) it.carVin else null,
@@ -401,7 +436,10 @@ class ObdController(app: Application) {
             }
             var reachedConnected = false
             try {
-                val e = Elm327.connect(bt, device).also { elm = it }
+                val e = Elm327.connect(bt, device).also {
+                    elm = it
+                    it.onIssue = ::logEvent
+                }
                 _state.update { it.copy(message = "Talking to the car…") }
                 val protocol = e.initialize()
                 val supportedCodes = e.supportedPids()
@@ -420,6 +458,7 @@ class ObdController(app: Application) {
                         lastAddress = address,
                     )
                 }
+                logEvent("Connected $protocol")
                 reachedConnected = true
                 reconnectAttempt = 0
                 // After a reconnect, carry on with the same trip and keep the graphs (they show a gap).
@@ -427,11 +466,11 @@ class ObdController(app: Application) {
                 if (historyJob == null) startHistory()
                 // VIN in parallel with polling; the adapter mutex interleaves the requests.
                 if (_state.value.carVin == null) launch { readVin(e, autofill = true) }
-                if (e.rangerAddressing && prefs.getBoolean("fault_scan_next_drive", true)) scanFaults()
                 pollLoop(e, pids, rawCodes)
             } catch (c: CancellationException) {
                 throw c
             } catch (t: Throwable) {
+                logEvent("Link failure $t")
                 elm?.close()
                 elm = null
                 faultJob?.cancel()
@@ -439,9 +478,10 @@ class ObdController(app: Application) {
                 val startingDrive = policy.projected && policy.restricted && !policy.manual
                 if ((reachedConnected || wasRecovering || startingDrive) && t !is SecurityException && reconnectAttempt < MAX_RECONNECTS) {
                     reconnectAttempt++
+                    logEvent("Reconnect scheduled $reconnectAttempt")
                     _state.update {
                         it.copy(
-                            conn = ConnState.Connecting, temperatures = emptyMap(), instant = InstantFuel(null, null, null), transmission = emptyMap(), values = emptyMap(),
+                            conn = ConnState.Connecting, dpf = emptyMap(), temperatures = emptyMap(), instant = InstantFuel(null, null, null), transmission = emptyMap(), values = emptyMap(),
                             message = "Connection lost. Reconnecting ($reconnectAttempt/$MAX_RECONNECTS)…",
                         )
                     }
@@ -452,7 +492,8 @@ class ObdController(app: Application) {
                     historyJob?.cancel()
                     historyJob = null
                     finishTrip()
-                    _state.update { it.copy(conn = ConnState.Error, message = friendlyError(t), temperatures = emptyMap(), instant = InstantFuel(null, null, null), transmission = emptyMap(), values = emptyMap()) }
+                    logEvent("Session closed")
+                    _state.update { it.copy(conn = ConnState.Error, message = friendlyError(t), dpf = emptyMap(), temperatures = emptyMap(), instant = InstantFuel(null, null, null), transmission = emptyMap(), values = emptyMap()) }
                 }
             }
         }
@@ -473,7 +514,7 @@ class ObdController(app: Application) {
         var voltage: Float? = null
         var cycle = 0
         var dashIndex = 0
-        var bgIndex = 0
+        val rotation = com.obddash.obd.BackgroundRotation()
         var responses = 0
         var windowStart = SystemClock.elapsedRealtime()
         var rate = 0f
@@ -492,7 +533,7 @@ class ObdController(app: Application) {
             val background = eligible.filter { it !in fast && it !in dashboard }
             val batch = ArrayList<Int>(fast)
             repeat(min(2, dashboard.size)) { batch += dashboard[dashIndex++ % dashboard.size] }
-            repeat(min(3, background.size)) { batch += background[bgIndex++ % background.size] }
+            batch += rotation.next(background, ranger)
             // Read engine RPM last so the next TCM turbine sample can be compared with it.
             val requests = if (quietCycles >= 2) listOf(0) else batch.distinct().sortedBy { it == Pid.RPM.code }
             var answered = false
@@ -516,6 +557,7 @@ class ObdController(app: Application) {
                         if (decoded != null) values[pid] = decoded else values.remove(pid)
                     }
                 } else if (physical) {
+                    logEvent("$command incomplete engine response " + wire.take(120))
                     raw.remove(code)
                     sampledAt.remove(code)
                 }
@@ -526,7 +568,7 @@ class ObdController(app: Application) {
                 raw.clear()
                 sampledAt.clear()
                 transmission.clear()
-                _state.update { it.copy(values = emptyMap(), temperatures = emptyMap(), instant = InstantFuel(null, null, null), transmission = emptyMap(), rawValues = emptyMap(),
+                _state.update { it.copy(values = emptyMap(), dpf = emptyMap(), temperatures = emptyMap(), instant = InstantFuel(null, null, null), transmission = emptyMap(), rawValues = emptyMap(),
                     sampledAt = emptyMap(), readingsPerSec = 0f) }
                 delay(min(quietCycles, 5) * 1000L)
                 continue
@@ -554,6 +596,11 @@ class ObdController(app: Application) {
                 windowStart = now
             }
             publish(values.toMap(), voltage, rate, raw.toMap(), sampledAt.toMap(), transmission.toMap(), exhaustReply)
+            // Start only after telemetry is flowing. Consume the one-shot before any scan I/O.
+            if (ranger && cycle >= 3 && !state.scanningFaults && !state.codes.loading &&
+                prefs.getBoolean("fault_scan_115_pending", true)) {
+                scanFaults()
+            }
         }
     }
 
@@ -565,7 +612,7 @@ class ObdController(app: Application) {
         demoCodesCleared = false
         _state.update {
             it.copy(
-                conn = ConnState.Connected, demo = true, temperatures = emptyMap(), instant = InstantFuel(null, null, null), transmission = emptyMap(), deviceName = "Demo", message = null,
+                conn = ConnState.Connected, demo = true, dpf = emptyMap(), temperatures = emptyMap(), instant = InstantFuel(null, null, null), transmission = emptyMap(), deviceName = "Demo", message = null,
                 protocol = "Simulated data", voltage = 14.1f, codes = CodesState(),
                 supported = Pid.entries.filter { p -> p.dashboard }.toSet() + DEMO_EXTRAS,
                 rawSupported = DEMO_RAW.keys.sorted(), rawValues = DEMO_RAW, adapterVersion = "Demo adapter",
@@ -627,6 +674,10 @@ class ObdController(app: Application) {
                         transmission: Map<RangerPid, RangerSample> = emptyMap(), exhaustReply: String = "") {
         val instant = InstantFuel.sample(values, sampledAt, SystemClock.elapsedRealtime(), _state.value.profile.fuel)
         val temperatures = com.obddash.obd.Temperatures.decode(raw)
+        val nowMs = SystemClock.elapsedRealtime()
+        val dpf = com.obddash.obd.Dpf.decode(raw).filterKeys { field ->
+            sampledAt[field.pid]?.let { nowMs - it in 0..20_000L } == true
+        }
         val r = recorder
         var trips: List<Trip>? = null
         if (r != null) {
@@ -640,6 +691,7 @@ class ObdController(app: Application) {
                 instant.per100?.let { put("instant_fuel_l_per_100km", it.toString()) }
                 instant.source?.let { put("instant_fuel_source", it) }
                 put("elm_01_78_reply", exhaustReply)
+                for ((field, value) in dpf) put(field.column, value.toString())
                 for ((probe, value) in temperatures) put(probe.column, value.toString())
                 val turbine = transmission[RangerPid.TURBINE]
                 val engineAt = sampledAt[Pid.RPM.code]
@@ -665,7 +717,7 @@ class ObdController(app: Application) {
         }
         _state.update {
             it.copy(
-                temperatures = temperatures, instant = instant, transmission = transmission, values = values, voltage = voltage, readingsPerSec = rate, rawValues = raw, sampledAt = sampledAt,
+                dpf = dpf, temperatures = temperatures, instant = instant, transmission = transmission, values = values, voltage = voltage, readingsPerSec = rate, rawValues = raw, sampledAt = sampledAt,
                 tripDistanceKm = r?.distanceKm ?: 0.0, tripFuelLiters = r?.fuelLiters, tripEconomyLitres = r?.fuelTotals?.matchedLitres,
                 tripEconomyKm = r?.fuelTotals?.matchedKm ?: 0.0, trips = trips ?: it.trips,
             )
@@ -677,7 +729,7 @@ class ObdController(app: Application) {
         stopSession()
         _state.update {
             it.copy(
-                conn = ConnState.Idle, message = null, demo = false, temperatures = emptyMap(), instant = InstantFuel(null, null, null), transmission = emptyMap(), values = emptyMap(), voltage = null,
+                conn = ConnState.Idle, message = null, demo = false, dpf = emptyMap(), temperatures = emptyMap(), instant = InstantFuel(null, null, null), transmission = emptyMap(), values = emptyMap(), voltage = null,
                 protocol = null, history = emptyMap(), rawValues = emptyMap(), rawSupported = emptyList(),
                 adapterVersion = null, carVin = null, vinReading = false,
             )
@@ -713,6 +765,9 @@ class ObdController(app: Application) {
                 for (field in RangerPid.entries) {
                     if (field in s.transmission || field.name in history) pushSample(field.name, s.transmission[field]?.value)
                 }
+                for (field in com.obddash.obd.Dpf.entries) {
+                    if (field in s.dpf || field.column in history) pushSample(field.column, s.dpf[field])
+                }
                 pushSample(VOLTAGE_KEY, s.voltage)
                 pushSample(FUEL_AVG_KEY, s.economyDisplay(s.tripLitersPer100Km)?.toFloat())
                 pushSample(FUEL_INSTANT_KEY, s.economyDisplay(s.instant.per100)?.toFloat())
@@ -730,6 +785,7 @@ class ObdController(app: Application) {
     }
 
     private fun stopSession() {
+        if (session != null) logEvent("Session closed")
         faultJob?.cancel()
         historyJob?.cancel()
         historyJob = null
@@ -865,6 +921,7 @@ class ObdController(app: Application) {
                 ensureStationary()
                 val link = live ?: Elm327.connect(adapter!!, adapter.getRemoteDevice(s.lastAddress!!)).also {
                     dedicated = it
+                    it.onIssue = ::logEvent
                     it.initializeParked()
                 }
                 withContext(Dispatchers.IO) {
@@ -881,7 +938,12 @@ class ObdController(app: Application) {
                             delay(150)
                             ensureStationary()
                             line("\n${module.label} · TX ${module.tx} / RX ${module.rx}")
-                            val raw = link.inventory(module)
+                            val raw = try {
+                                link.inventory(module)
+                            } catch (failure: Exception) {
+                                line("Result\t" + module.label + "\tInterrupted · " + failure.message)
+                                throw failure
+                            }
                             val reply = com.obddash.obd.ModuleReply.parse(raw)
                             line("Raw: " + raw.lineSequence().joinToString(" | ").ifBlank { "Timeout" })
                             line("Result\t${module.label}\t${reply.outcome}")
@@ -896,6 +958,8 @@ class ObdController(app: Application) {
             } catch (e: Exception) {
                 note = "Parked scan stopped: ${e.localizedMessage}"
             } finally {
+                logEvent(note)
+                logEvent("Scan ended")
                 dedicated?.close()
                 parkedScanActive = false
                 _state.update { it.copy(scanningFaults = false, parkedScanNote = note, faultReports = reports()) }
@@ -911,6 +975,7 @@ class ObdController(app: Application) {
             _state.update { it.copy(faultScanNote = "This scan requires Ranger 11-bit CAN at 500 kbit/s.") }
             return
         }
+        prefs.edit().putBoolean("fault_scan_115_pending", false).apply()
         _state.update { it.copy(scanningFaults = true, faultScanNote = "Reading PCM and TCM…") }
         faultJob = scope.launch {
             var note = "Scan interrupted. Any replies already saved are in the dated report."
@@ -932,13 +997,14 @@ class ObdController(app: Application) {
                         line("Scan finished. Unavailable sections are identified above.")
                     }
                 }
-                prefs.edit().putBoolean("fault_scan_next_drive", false).apply()
                 note = "Dated fault report saved."
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
                 note = "Scan interrupted: ${failure.localizedMessage}"
             } finally {
+                logEvent(note)
+                logEvent("Scan ended")
                 _state.update { it.copy(scanningFaults = false, faultScanNote = note, faultReports = reports()) }
             }
         }

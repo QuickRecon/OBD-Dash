@@ -8,25 +8,52 @@ internal class FaultScan(
     private val line: (String) -> Unit,
 ) {
     private class ScanLimit : Exception()
-    private var remaining = 0
+    private val remaining = mutableMapOf<String, Int>()
 
     private fun hex(n: Int) = "%02X".format(Locale.US, n)
     private fun List<Int>.hex() = joinToString("") { hex(it) }
 
     private suspend fun read(address: String, command: String, marker: String): List<Int>? {
-        if (remaining-- <= 0) throw ScanLimit()
-        val raw = request(address, command)
+        val budget = remaining.getOrDefault(address, 128)
+        if (budget <= 0) throw ScanLimit()
+        remaining[address] = budget - 1
+        line("  Request $address $command")
+        val raw = try {
+            request(address, command)
+        } catch (error: Exception) {
+            line("  Interrupted at $address $command · ${error.message ?: error.javaClass.simpleName}")
+            throw error
+        }
         line("$command → " + raw.ifBlank { "Timeout" }.replace('\r', ' ').replace('\n', ' '))
-        val reply = ObdParser.payloads(raw, "").singleOrNull()
+        val service = command.take(2).toInt(16)
+        val reply = ObdParser.diagnosticReply(raw, service)
+        if (reply != null && reply.size == 3 && reply[0] == 0x7F && reply[1] == service) {
+            val reason = when (reply[2]) {
+                0x11, 0x12 -> "Unsupported service or subfunction"
+                0x78 -> "Pending without final response"
+                else -> "Negative response"
+            }
+            line("  $reason (NRC ${hex(reply[2])}).")
+            return null
+        }
         if (reply != null && reply.toList().hex().startsWith(marker)) return reply.drop(marker.length / 2)
-        line("  Unavailable (no matching complete response).")
+        line(when {
+            raw.isBlank() -> "  Timeout."
+            raw.trim().equals("NO DATA", true) -> "  No data from module."
+            else -> "  Unavailable (no matching complete response)."
+        })
         return null
     }
 
     suspend fun run() {
-        for ((name, address) in listOf("PCM" to "7E0", "TCM" to "7E1")) {
+        val modules = listOf("PCM" to "7E0", "TCM" to "7E1")
+        // Secure both manufacturer fault lists before optional snapshot requests.
+        for ((name, address) in modules) {
             line("\n$name · request $address")
-            remaining = 128
+            moduleFaults(address)
+        }
+        for ((name, address) in modules) {
+            line("\n$name · additional records")
             try {
                 scanModule(address)
             } catch (_: ScanLimit) {
@@ -47,15 +74,14 @@ internal class FaultScan(
             val codes = data.drop(1).take(2 * count).chunked(2).map { DtcParser.decode(it.hex()) }
             line("  " + codes.joinToString().ifEmpty { "No codes reported." })
         }
-        val ids = moduleFaults(address)
         line("Stored module snapshots")
         val index = read(address, "1903", "5903")
         val snapshots = if (index != null && index.size % 4 == 0) {
             if (index.isEmpty()) line("  No indexed snapshots.")
             index.chunked(4).map { it.hex() }
         } else {
-            line("  Snapshot index unavailable or incomplete. Requesting all records for returned faults.")
-            ids.map { it + "FF" }
+            line("  No complete snapshot index. Skipping snapshot reads.")
+            emptyList()
         }
         for (record in snapshots.distinct()) {
             val data = read(address, "1904$record", "5904" + record.take(6)) ?: continue
@@ -64,12 +90,12 @@ internal class FaultScan(
         emissionFrames(address)
     }
 
-    private suspend fun moduleFaults(address: String): List<String> {
+    private suspend fun moduleFaults(address: String) {
         line("Module fault memory and status since last clear")
-        val data = read(address, "1902AF", "5902") ?: return emptyList()
+        val data = read(address, "1902AF", "5902") ?: return
         if (data.isEmpty() || (data.size - 1) % 4 != 0) {
             line("  Incomplete status records.")
-            return emptyList()
+            return
         }
         val mask = data.first()
         val labels = listOf("test failed", "failed this cycle", "pending", "confirmed",
@@ -82,7 +108,6 @@ internal class FaultScan(
             val id = record.take(3).hex()
             line("  ${DtcParser.decode(id.take(4))}:${id.takeLast(2)} · status 0x${hex(record.last())} · ${flags.joinToString()}")
         }
-        return records.map { it.take(3).hex() }
     }
 
     private suspend fun emissionFrames(address: String) {

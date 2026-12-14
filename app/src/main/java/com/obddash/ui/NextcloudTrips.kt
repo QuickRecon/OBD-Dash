@@ -53,7 +53,7 @@ private class CloudFolder(private val resolver: ContentResolver, private val tre
         cursor.use {
             while (it.moveToNext()) {
                 val name = it.getString(0) ?: continue
-                if (name.endsWith(".csv", true)) {
+                if (name.endsWith(".csv", true) || name.endsWith(".txt", true)) {
                     files += CloudFile(name, DocumentsContract.buildDocumentUriUsingTree(tree, it.getString(1)),
                         if (it.isNull(2)) null else it.getLong(2))
                 }
@@ -71,8 +71,9 @@ private class CloudFolder(private val resolver: ContentResolver, private val tre
             if ((entry.size == null || entry.size == file.length()) &&
                 hashes.getOrPut(entry.uri) { hash(entry.uri) } == digest) return false
         }
-        val name = if (files.any { it.name == file.name }) "${file.nameWithoutExtension}-$digest.csv" else file.name
-        val target = DocumentsContract.createDocument(resolver, parent, "text/csv", name)
+        val name = if (files.any { it.name == file.name }) "${file.nameWithoutExtension}-$digest.${file.extension}" else file.name
+        val mime = if (file.extension == "txt") "text/plain" else "text/csv"
+        val target = DocumentsContract.createDocument(resolver, parent, mime, name)
             ?: throw IOException("Nextcloud could not create $name")
         if (files.any { it.uri == target }) throw IOException("Nextcloud returned an existing file for $name")
         try {
@@ -124,7 +125,7 @@ internal class TripUploader(app: Application) : AndroidViewModel(app) {
                     var skipped = 0
                     val failures = mutableListOf<String>()
                     files.forEachIndexed { index, file ->
-                        state.value = UploadStatus(true, "Checking trip ${index+1} of ${files.size}…")
+                        state.value = UploadStatus(true, "Checking file ${index+1} of ${files.size}…")
                         try {
                             if (cloud.copy(file)) copied++ else skipped++
                         } catch (e: CancellationException) { throw e }
@@ -151,7 +152,7 @@ internal fun NextcloudTrips(files: () -> List<File>, hasTrips: Boolean) {
     Column {
         TextButton(enabled = hasTrips && !status.busy, onClick = {
             if (uploader.folder == null) pick.launch(null) else uploader.upload(files())
-        }) { Text("Upload trip CSVs to Nextcloud") }
+        }) { Text("Upload trips and diagnostics to Nextcloud") }
         if (uploader.folder != null) TextButton(enabled = !status.busy, onClick = { pick.launch(uploader.folder) }) {
             Text("Change Nextcloud folder")
         }

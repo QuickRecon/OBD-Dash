@@ -68,6 +68,7 @@ class Elm327 private constructor(private val socket: BluetoothSocket) : Closeabl
     }
 
     /** Commands in a row that got no reply at all; a silent adapter is treated as a dropped link. */
+    internal var onIssue: (String) -> Unit = {}
     private var consecutiveTimeouts = 0
 
     /** Sends one command and returns everything up to the '>' prompt ("" on timeout). */
@@ -177,13 +178,19 @@ class Elm327 private constructor(private val socket: BluetoothSocket) : Closeabl
 
         val reply = withTimeoutOrNull(timeoutMs) { replies.receive() }
         if (reply == null) {
+            onIssue("$command timeout after $timeoutMs ms")
             if (++consecutiveTimeouts >= MAX_SILENT_COMMANDS) {
                 throw IOException("The adapter stopped responding")
             }
             return ""
         }
         consecutiveTimeouts = 0
-        return reply.replace("SEARCHING...", "").trim()
+        val result = reply.replace("SEARCHING...", "").trim()
+        if (result.isBlank() || result == "?" || result.contains("NO DATA") || result.contains("ERROR") ||
+            result.contains("STOPPED") || result.contains("UNABLE TO CONNECT") || result.startsWith("7F")) {
+            onIssue("$command · " + result.take(120))
+        }
+        return result
     }
 
     /** Resets and configures the adapter, then waits for the car. Returns the protocol name. */

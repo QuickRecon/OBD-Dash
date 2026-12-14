@@ -1,6 +1,6 @@
 # Local Extended build
 
-This checkout builds **OBD Dash Extended** (`com.obddash.extended`, version 1.13-extended).
+This checkout builds **OBD Dash Extended** (`com.obddash.extended`, version 1.15-extended).
 It can coexist with the original signed upstream app. It logs all detected standard
 Mode 01 readings (decoded values plus raw payloads and sample ages) to the trip CSV,
 and offers every decoded/detected raw field as an Android Auto tile. Original CSV
@@ -19,7 +19,9 @@ while using the phone screen. Turn the setting off to keep recording phone-only
 drives with the screen locked.
 
 **Diag → Ranger fault reports** saves a dated text report on the first eligible
-Ranger connection after updating. Tap **Scan PCM and TCM** to repeat. Open a
+Ranger connection after updating, after three successful telemetry cycles.
+Both module status lists are read first. Automatic scans run once per upgrade
+to this version, even if the link drops. Tap **Scan PCM and TCM** to repeat. Open a
 dated entry to read it offline or share the file. The scan requests stored,
 pending, permanent and module-specific DTC records, UDS snapshots and supported
 Mode 02 freeze-frame fields. Each report includes raw responses and distinguishes
@@ -35,6 +37,17 @@ response-address filter. A dated report retains the request/reply addresses,
 raw replies, DTCs and status bytes. The comparison shows the latest result for
 each label, including negative replies, silence and unfinished rows. Tap an
 older entry to inspect or share it offline.
+
+**Trips → Upload trips and diagnostics to Nextcloud** includes finished CSVs,
+saved fault and socket reports, and closed connection logs. Existing content is
+checked by SHA-256. Connection logs are also available in Diag.
+
+On the Ranger, one of the three background slots rotates through supported
+exhaust temperature, DPF state and pressure requests. The other slots cover
+the remaining sensors. Select DPF tiles under Profile. CSV dpf_regen values
+are 0 off, 1 passive, 2 active, 3 running with type unknown. The mean interval
+and distance are ECU figures. Missing or stale fields stay blank. The trigger
+percentage is the normalized regeneration trigger, distinct from soot mass.
 
 The original upstream documentation follows.
 
